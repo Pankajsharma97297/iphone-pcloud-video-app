@@ -54,7 +54,13 @@ export default function SettingsPage(){
           section==="Playback"?<SettingsRows/>:
           section==="App & install"?
             <div className="pwa-settings"><div><strong>Install CloudPlay</strong><small>Add CloudPlay to your home screen or app launcher. The installed app opens in a standalone window.</small></div><PwaInstallControl placement="settings"/><p className="pwa-install-status">Android and desktop browsers show the native install prompt when available. On iPhone and iPad, use Safari’s Share menu and choose Add to Home Screen.</p></div>:
-            <div className="setting-row"><div><strong>Session privacy</strong><small>Manage your pCloud connection from Account settings.</small></div></div>}
+            <>
+              <div className="setting-row">
+                <div><strong>Sign out</strong><small>Disconnect your pCloud account.</small></div>
+                <button className="btn btn-sm tv-focus" disabled={pcloudState!=="connected"||signingOut} onClick={()=>void signOut()}><LogOut size={14}/>{signingOut?"Signing out…":"Sign out"}</button>
+              </div>
+              {signOutError&&<p className="notice" role="alert">{signOutError}</p>}
+            </>}
       </section>
     </div>
   </div>;
