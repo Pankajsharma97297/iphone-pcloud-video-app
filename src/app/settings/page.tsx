@@ -57,7 +57,7 @@ export default function SettingsPage(){
             <>
               <div className="setting-row">
                 <div><strong>Sign out</strong><small>Disconnect your pCloud account.</small></div>
-                <button className="btn btn-sm tv-focus" disabled={pcloudState!=="connected"||signingOut} onClick={()=>void signOut()}><LogOut size={14}/>{signingOut?"Signing out…":"Sign out"}</button>
+                <button className="btn btn-sm tv-focus" disabled={signingOut} onClick={()=>void signOut()}><LogOut size={14}/>{signingOut?"Signing out…":"Sign out"}</button>
               </div>
               {signOutError&&<p className="notice" role="alert">{signOutError}</p>}
             </>}
