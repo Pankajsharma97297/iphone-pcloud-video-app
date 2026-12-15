@@ -33,6 +33,7 @@ const { NextRequest } = require("next/server");
 const { GET: startOAuth } = require("../src/app/api/auth/pcloud/route.ts");
 const { GET: callback } = require("../src/app/api/auth/pcloud/callback/route.ts");
 const { GET: connectionStatus } = require("../src/app/api/auth/pcloud/status/route.ts");
+const { POST: signOut } = require("../src/app/api/auth/pcloud/signout/route.ts");
 const {
   PCLOUD_API_HOST_COOKIE,
   PCLOUD_LOCATION_COOKIE,
@@ -78,6 +79,19 @@ test("OAuth callback validates state, exchanges code, stores token, and reports 
     if (previous.redirectUri === undefined) delete process.env.PCLOUD_REDIRECT_URI;
     else process.env.PCLOUD_REDIRECT_URI = previous.redirectUri;
     global.fetch = previous.fetch;
+  });
+
+  test("pCloud sign-out expires all local session cookies", async () => {
+    const response = await signOut(new NextRequest("http://localhost:3000/api/auth/pcloud/signout", { method: "POST" }));
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { connected: false });
+    for (const cookieName of [PCLOUD_TOKEN_COOKIE, PCLOUD_API_HOST_COOKIE, PCLOUD_LOCATION_COOKIE]) {
+      const cookie = response.cookies.get(cookieName);
+      assert.equal(cookie?.value, "");
+      assert.equal(cookie?.maxAge, 0);
+      assert.equal(cookie?.path, "/");
+    }
   });
 
   await t.test("rejects a mismatched state without calling pCloud", async () => {
