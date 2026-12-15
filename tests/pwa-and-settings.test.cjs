@@ -134,6 +134,7 @@ test("Mobile layout prevents horizontal overflow and keeps banner buttons readab
   assert.match(css, /\.topbar \.connection-text\{/);
   assert.match(css, /\.connection-banner>\{?\.btn|connection-banner>\.btn\{width:100%;font-size:12px/);
   assert.doesNotMatch(css, /\.connection-banner>\.btn\{font-size:0/);
+  assert.match(css, /\.mobile-nav\{position:fixed;bottom:0;left:0;right:0;width:100%;max-width:100vw/);
   assert.match(appShellSource, /connection-text/);
   assert.match(appShellSource, /search-shortcut/);
 });
