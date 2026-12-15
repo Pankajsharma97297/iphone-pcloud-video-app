@@ -1,0 +1,36 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Bell, Cloud, FolderOpen, HardDrive, LayoutDashboard, ListMusic, Play, Search, Settings } from "lucide-react";
+import type { ReactNode } from "react";
+import { usePCloudConnection } from "@/lib/use-pcloud-connection";
+import { PwaInstallControl } from "@/components/pwa-install";
+
+const nav = [{href:"/",label:"Dashboard",Icon:LayoutDashboard},{href:"/files",label:"My Files",Icon:FolderOpen},{href:"/player",label:"Media Player",Icon:Play},{href:"/playlists",label:"Playlists",Icon:ListMusic},{href:"/settings",label:"Settings",Icon:Settings}];
+export function AppShell({ children }: { children: ReactNode }) {
+  const path = usePathname();
+  const pcloudState = usePCloudConnection();
+  const pcloudLabel = pcloudState === "connected" ? "pCloud connected" : pcloudState === "checking" ? "Checking pCloud..." : pcloudState === "error" ? "Connection status unavailable" : "pCloud not connected";
+  const dotClass = pcloudState === "connected" ? "dot connected" : pcloudState === "error" ? "dot error" : "dot";
+  return <div className="shell">
+    <aside className="sidebar" aria-label="Primary navigation">
+      <Link href="/" className="brand"><span className="brand-icon"><Cloud size={21}/></span>CloudPlay</Link>
+      <div className="nav-label">LIBRARY</div>
+      {nav.map(({href,label,Icon})=><Link key={href} href={href} aria-current={path===href?"page":undefined} className={`nav-link tv-focus ${path===href?"active":""}`}><Icon size={18}/>{label}</Link>)}
+      <div className="storage"><div className="storage-top"><span><HardDrive size={14} style={{verticalAlign:"-2px",marginRight:5}}/>Storage</span><span>—</span></div><div className="storage-bar"><span style={{width:0}}/></div><small>{pcloudState==="connected"?<Link className="text-link" href="/">View live usage on Dashboard</Link>:"Connect pCloud to view usage"}</small></div>
+      <div className="connection" aria-live="polite"><span className={dotClass}/>{pcloudLabel}</div>
+    </aside>
+    <main className="main">
+      <header className="topbar">
+        <Link href="/" className="mobile-head"><span className="brand-icon"><Cloud size={19}/></span>CloudPlay</Link>
+        <label className="search"><Search size={17}/><input aria-label="Search your library" placeholder="Search your library..." onKeyDown={e=>{if(e.key==="Enter")location.href=`/files?q=${encodeURIComponent(e.currentTarget.value)}`}}/><kbd style={{fontSize:10,color:"#94a3b8"}}>⌘ K</kbd></label>
+        <div className="top-actions"><PwaInstallControl/><span className="connection" aria-live="polite" style={{margin:0,padding:"8px 11px"}}><span className={dotClass}/>{pcloudLabel}</span><button className="icon-btn tv-focus" aria-label="Notifications"><Bell size={18}/></button><div className="profile"><span className="avatar">CP</span><span>Guest</span></div></div>
+      </header>
+      {children}
+    </main>
+    <nav className="mobile-nav" aria-label="Mobile navigation">{nav.map(({href,label,Icon})=><Link key={href} href={href} aria-current={path===href?"page":undefined} className={`tv-focus ${path===href?"active":""}`}><Icon/><span>{label}</span></Link>)}</nav>
+  </div>;
+}
+export function PageHeading({ eyebrow="YOUR LIBRARY", title, description, action }: { eyebrow?: string; title: string; description?: string; action?: ReactNode }) {
+  return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1>{description&&<p className="subheading">{description}</p>}</div>{action}</div>;
+}
