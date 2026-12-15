@@ -81,17 +81,38 @@ test("OAuth callback validates state, exchanges code, stores token, and reports 
     global.fetch = previous.fetch;
   });
 
-  test("pCloud sign-out expires all local session cookies", async () => {
-    const response = await signOut(new NextRequest("http://localhost:3000/api/auth/pcloud/signout", { method: "POST" }));
+  await t.test("pCloud sign-out expires all local session cookies and leaves status disconnected", async () => {
+    const response = await signOut(
+      new NextRequest("http://localhost:3000/api/auth/pcloud/signout", {
+        method: "POST",
+        headers: {
+          cookie: [
+            `${PCLOUD_TOKEN_COOKIE}=mock-access-token`,
+            `${PCLOUD_API_HOST_COOKIE}=https://api.pcloud.com`,
+            `${PCLOUD_LOCATION_COOKIE}=1`,
+            `${PCLOUD_OAUTH_STATE_COOKIE}=mock-state`,
+          ].join("; "),
+        },
+      }),
+    );
 
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { connected: false });
-    for (const cookieName of [PCLOUD_TOKEN_COOKIE, PCLOUD_API_HOST_COOKIE, PCLOUD_LOCATION_COOKIE]) {
+    for (const cookieName of [
+      PCLOUD_TOKEN_COOKIE,
+      PCLOUD_API_HOST_COOKIE,
+      PCLOUD_LOCATION_COOKIE,
+      PCLOUD_OAUTH_STATE_COOKIE,
+    ]) {
       const cookie = response.cookies.get(cookieName);
       assert.equal(cookie?.value, "");
       assert.equal(cookie?.maxAge, 0);
       assert.equal(cookie?.path, "/");
+      assert.ok(cookie?.expires instanceof Date && cookie.expires.getTime() === 0);
     }
+
+    const status = await connectionStatus(new NextRequest("http://localhost:3000/api/auth/pcloud/status"));
+    assert.deepEqual(await status.json(), { connected: false });
   });
 
   await t.test("rejects a mismatched state without calling pCloud", async () => {
