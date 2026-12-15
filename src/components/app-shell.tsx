@@ -22,9 +22,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     </aside>
     <main className="main">
       <header className="topbar">
-        <Link href="/" className="mobile-head"><span className="brand-icon"><Cloud size={19}/></span>CloudPlay</Link>
-        <label className="search"><Search size={17}/><input aria-label="Search your library" placeholder="Search your library..." onKeyDown={e=>{if(e.key==="Enter")location.href=`/files?q=${encodeURIComponent(e.currentTarget.value)}`}}/><kbd style={{fontSize:10,color:"#94a3b8"}}>⌘ K</kbd></label>
-        <div className="top-actions"><PwaInstallControl/><span className="connection" aria-live="polite" style={{margin:0,padding:"8px 11px"}}><span className={dotClass}/>{pcloudLabel}</span><button className="icon-btn tv-focus" aria-label="Notifications"><Bell size={18}/></button><div className="profile"><span className="avatar">CP</span><span>Guest</span></div></div>
+        <Link href="/" className="mobile-head" aria-label="CloudPlay home"><span className="brand-icon"><Cloud size={19}/></span><span className="mobile-head-text">CloudPlay</span></Link>
+        <label className="search"><Search size={17}/><input aria-label="Search your library" placeholder="Search your library..." onKeyDown={e=>{if(e.key==="Enter")location.href=`/files?q=${encodeURIComponent(e.currentTarget.value)}`}}/><kbd className="search-shortcut" style={{fontSize:10,color:"#94a3b8"}}>⌘ K</kbd></label>
+        <div className="top-actions"><PwaInstallControl/><span className="connection" aria-live="polite" title={pcloudLabel}><span className={dotClass}/><span className="connection-text">{pcloudLabel}</span></span><button className="icon-btn tv-focus" aria-label="Notifications"><Bell size={18}/></button><div className="profile"><span className="avatar">CP</span><span>Guest</span></div></div>
       </header>
       {children}
     </main>

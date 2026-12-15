@@ -125,3 +125,15 @@ test("Settings Privacy and Account tabs never disable Sign out based on connecti
   assert.doesNotMatch(settingsSource, /disabled=\{[^}]*pcloudState/);
   assert.match(settingsSource, /disabled=\{signingOut\}/);
 });
+
+test("Mobile layout prevents horizontal overflow and keeps banner buttons readable", () => {
+  const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8");
+  const appShellSource = fs.readFileSync(path.join(root, "src/components/app-shell.tsx"), "utf8");
+
+  assert.match(css, /overflow-x:clip/);
+  assert.match(css, /\.topbar \.connection-text\{/);
+  assert.match(css, /\.connection-banner>\{?\.btn|connection-banner>\.btn\{width:100%;font-size:12px/);
+  assert.doesNotMatch(css, /\.connection-banner>\.btn\{font-size:0/);
+  assert.match(appShellSource, /connection-text/);
+  assert.match(appShellSource, /search-shortcut/);
+});
