@@ -32,4 +32,7 @@ test("video detection includes videos with generic MIME metadata but excludes ot
   assert.equal(toPCloudListedItem({ name: "song.mp3", category: 2, fileid: 21 }), null);
   assert.equal(toPCloudListedItem({ name: "photo.jpg", category: 2, fileid: 22 }), null);
   assert.equal(toPCloudListedItem({ name: "clip.mp4", contenttype: "application/octet-stream", fileid: 23 })?.type, "video");
+  assert.equal(isPCloudVideo({ name: "stream.ts", contenttype: "binary/octet-stream" }), true);
+  assert.equal(isPCloudVideo({ name: "movie", category: 4 }), true);
+  assert.equal(isPCloudVideo({ name: "movie.mp4", contenttype: "application/mp4" }), true);
 });

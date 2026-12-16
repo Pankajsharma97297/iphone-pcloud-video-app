@@ -8,8 +8,21 @@ import { EmptyState, PCloudBanner, PlaylistPlaceholder, StatCard } from "@/compo
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 import { formatBytes } from "@/lib/format-bytes";
 
-type DashboardItem = { id:string; name:string; type:"video"; fileId?:string; size?:number };
-type DashboardData = { folderCount: number; videoCount: number; usedBytes: number | null; quotaBytes: number | null; items:DashboardItem[]; error?: string };
+type DashboardItem = { id: string; name: string; type: "video"; fileId?: string; size?: number; folderPath?: string };
+type DashboardData = {
+  folderCount: number;
+  videoCount: number;
+  usedBytes: number | null;
+  quotaBytes: number | null;
+  items: DashboardItem[];
+  truncated?: boolean;
+  error?: string;
+};
+
+function playerHref(item: DashboardItem) {
+  if (!item.fileId) return "/files";
+  return `/player?fileid=${encodeURIComponent(item.fileId)}&name=${encodeURIComponent(item.name)}`;
+}
 
 export default function Dashboard() {
   const connection = usePCloudConnection();
@@ -67,14 +80,15 @@ export default function Dashboard() {
   }
   const statsUnavailable = connection === "disconnected" || connection === "error" || Boolean(error);
   const storageFoot = data?.quotaBytes === null || data?.quotaBytes === undefined ? "pCloud storage used" : `${formatBytes(data.quotaBytes)} total storage`;
+  const scanFoot = data?.truncated ? "In scanned folders" : "Across all folders";
 
   return <div className="content">
     <PageHeading title="Good to see you" description="Your media library at a glance." action={<button className="btn btn-sm tv-focus" onClick={refreshDashboard} disabled={loading||playlistsLoading||connection!=="connected"}><RotateCw size={14} className={loading||playlistsLoading?"refreshing":""}/> Refresh data</button>}/>
     <PCloudBanner/>
     {error&&<div className="notice" role="alert">{error}{connection==="disconnected"&&<> <a className="text-link" href="/api/auth/pcloud">Connect pCloud</a></>}</div>}
     <div className="stat-grid" aria-busy={loading}>
-      <StatCard label="VIDEO FILES" value={loading?"…":statsUnavailable?"—":String(data?.videoCount??0)} foot={statsUnavailable?"pCloud data unavailable":loading?"Loading from pCloud":"In the first folder level"} icon={<Video size={17}/>}/>
-      <StatCard label="FOLDERS" value={loading?"…":statsUnavailable?"—":String(data?.folderCount??0)} foot={statsUnavailable?"pCloud data unavailable":loading?"Loading from pCloud":"In the first folder level"} icon={<FolderOpen size={17}/>}/>
+      <StatCard label="VIDEO FILES" value={loading?"…":statsUnavailable?"—":String(data?.videoCount??0)} foot={statsUnavailable?"pCloud data unavailable":loading?"Loading from pCloud":scanFoot} icon={<Video size={17}/>}/>
+      <StatCard label="FOLDERS" value={loading?"…":statsUnavailable?"—":String(data?.folderCount??0)} foot={statsUnavailable?"pCloud data unavailable":loading?"Loading from pCloud":scanFoot} icon={<FolderOpen size={17}/>}/>
       <StatCard label="PLAYLISTS" value={playlistsLoading?"…":playlistError?"—":String(playlistCount??0)} foot={playlistError|| (playlistsLoading?"Checking saved playlists":"Synced to your account")} icon={<ListMusic size={17}/>}/>
       <StatCard label="STORAGE USED" value={loading?"…":statsUnavailable?"—":formatBytes(data?.usedBytes)} foot={statsUnavailable?"Usage from your account":loading?"Loading from pCloud":storageFoot} icon={<HardDrive size={17}/>}/>
     </div>
@@ -83,7 +97,7 @@ export default function Dashboard() {
       <Link className="card quick-card tv-focus" href="/player"><span className="quick-icon"><Play size={19}/></span><span><strong>Open media player</strong><small>Start watching</small></span><ArrowRight size={15} style={{marginLeft:"auto",color:"#94a3b8"}}/></Link>
       <Link className="card quick-card tv-focus" href="/playlists"><span className="quick-icon"><Plus size={19}/></span><span><strong>Create a playlist</strong><small>Build your next watch list</small></span><ArrowRight size={15} style={{marginLeft:"auto",color:"#94a3b8"}}/></Link>
     </div></section>
-    {connection==="connected"&&<section className="section"><div className="section-heading"><h2>From your pCloud</h2><Link className="text-link" href="/files">Browse all files <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div>{loading?<div className="card empty-state" aria-busy="true">Loading videos…</div>:error?<div className="card empty-state" role="alert">{error}</div>:<div className="quick-grid">{(data?.items??[]).filter((item)=>item.type==="video").slice(0,6).map(item=><Link className="card quick-card tv-focus" key={item.id} href="/files"><span className="quick-icon"><Video size={19}/></span><span><strong>{item.name}</strong><small>Video · pCloud</small></span><ArrowRight size={15} style={{marginLeft:"auto",color:"#94a3b8"}}/></Link>)}{(data?.items??[]).filter((item)=>item.type==="video").length===0&&<div className="card empty-state">No supported videos found in your pCloud root or first-level folders.</div>}</div>}</section>}
+    {connection==="connected"&&<section className="section"><div className="section-heading"><h2>From your pCloud</h2><Link className="text-link" href="/files?mode=videos">View all videos <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div>{loading?<div className="card empty-state" aria-busy="true">Scanning your pCloud folders for videos…</div>:error?<div className="card empty-state" role="alert">{error}</div>:<div className="quick-grid">{(data?.items??[]).filter((item)=>item.type==="video").slice(0,6).map(item=><Link className="card quick-card tv-focus" key={item.id} href={playerHref(item)}><span className="quick-icon"><Video size={19}/></span><span><strong>{item.name}</strong><small>{item.folderPath ? `${item.folderPath} · pCloud` : "Video · pCloud"}</small></span><ArrowRight size={15} style={{marginLeft:"auto",color:"#94a3b8"}}/></Link>)}{(data?.items??[]).filter((item)=>item.type==="video").length===0&&<div className="card empty-state">No supported videos found in your pCloud library.</div>}</div>}</section>}
     <div className="split section">
       <section><div className="section-heading"><h2>Continue watching</h2><Link className="text-link" href="/player">Open player <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div><div className="card"><EmptyState kind="videos" title="Nothing playing yet" copy="Recently played videos will appear here as you watch from your pCloud library." action={<Link href="/files" className="btn btn-sm">Browse files</Link>}/></div></section>
       <section><div className="section-heading"><h2>Your playlists</h2><Link className="text-link" href="/playlists">View all <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div><PlaylistPlaceholder refreshKey={refreshKey}/></section>

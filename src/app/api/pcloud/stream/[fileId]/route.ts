@@ -33,7 +33,14 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const headers = new Headers();
     const range = request.headers.get("range");
     if (range) headers.set("range", range);
-    const upstream = await fetch(contentUrl, { headers, cache: "no-store", redirect: "follow", signal: AbortSignal.timeout(30000) });
+    const controller = new AbortController();
+    const connectTimeout = setTimeout(() => controller.abort(), 30000);
+    let upstream: Response;
+    try {
+      upstream = await fetch(contentUrl, { headers, cache: "no-store", redirect: "follow", signal: controller.signal });
+    } finally {
+      clearTimeout(connectTimeout);
+    }
     const forwarded = new Headers({
       "Content-Type": upstream.headers.get("content-type") ?? stat.metadata.contenttype ?? "video/mp4",
       "Accept-Ranges": upstream.headers.get("accept-ranges") ?? "bytes",

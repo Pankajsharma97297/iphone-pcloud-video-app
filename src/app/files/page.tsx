@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { FileVideo, Folder, FolderOpen, Grid2X2, List, ListMusic, ListPlus, Play, Plus, Search, UploadCloud, X } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { FileVideo, Folder, FolderOpen, Grid2X2, List, ListMusic, ListPlus, Play, Plus, Search, UploadCloud, Video, X } from "lucide-react";
 import { PageHeading } from "@/components/app-shell";
 import { EmptyState, PCloudBanner } from "@/components/ui";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
@@ -17,9 +18,12 @@ type ListedItem = {
   size?: number;
   contentType?: string;
   duration?: string;
+  folderPath?: string;
 };
+type BrowseMode = "folders" | "all";
 type Breadcrumb = { id: string; name: string };
 type FolderResponse = { folder: Breadcrumb; items: ListedItem[]; error?: string };
+type AllVideosResponse = { items: ListedItem[]; truncated?: boolean; scannedFolders?: number; error?: string };
 type PlaylistEntry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
 type Playlist = { id: string; name: string; entries: PlaylistEntry[]; created_at: string; updated_at: string };
 type PlaylistResponse = { playlists?: Playlist[]; playlist?: Playlist; error?: string };
@@ -30,12 +34,19 @@ function readableDate(value?: string) {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }
 
+function playerHref(item: ListedItem) {
+  if (!item.fileId) return "/player";
+  return `/player?fileid=${encodeURIComponent(item.fileId)}&name=${encodeURIComponent(item.name)}`;
+}
+
 export default function FilesPage() {
   const connection = usePCloudConnection();
+  const [mode, setMode] = useState<BrowseMode>("folders");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([{ id: "0", name: "All files" }]);
   const [items, setItems] = useState<ListedItem[]>([]);
   const [folderName, setFolderName] = useState("All files");
+  const [truncated, setTruncated] = useState(false);
   const [filter, setFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -47,7 +58,6 @@ export default function FilesPage() {
   const [playlistDialogError, setPlaylistDialogError] = useState("");
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState("");
-  const skippedFolderLoad = useRef<string | null>(null);
   const folderId = breadcrumbs[breadcrumbs.length - 1]?.id ?? "0";
 
   useEffect(() => {
@@ -57,35 +67,25 @@ export default function FilesPage() {
     const initialFolderId = params.get("folderid");
     if (initialFolderId && /^\d{1,20}$/.test(initialFolderId)) {
       setBreadcrumbs([{ id: "0", name: "All files" }, { id: initialFolderId, name: params.get("foldername") || "Folder" }]);
+      setMode("folders");
+      return;
+    }
+    if (params.get("mode") === "videos" || initialQuery) {
+      setMode("all");
     }
   }, []);
 
   const loadFolder = useCallback(async (id: string) => {
     setLoading(true);
     setError("");
+    setTruncated(false);
     try {
-      async function readFolder(folderId: string) {
-        const response = await fetch(`/api/files?folderid=${encodeURIComponent(folderId)}`, { cache: "no-store" });
-        const data = await response.json() as FolderResponse;
-        if (!response.ok) throw new Error(data.error || `Could not load this folder (${response.status}).`);
-        if (!data.folder || !Array.isArray(data.items)) throw new Error("pCloud returned an unexpected folder response.");
-        return data;
-      }
-
-      const data = await readFolder(id);
-      const videoFolder = id === "0"
-        ? data.items.find((item) => item.type === "folder" && item.name.trim().toLowerCase() === "my videos")
-        : undefined;
-      if (videoFolder?.folderId) {
-        setBreadcrumbs([{ id: "0", name: "All files" }, { id: videoFolder.folderId, name: videoFolder.name }]);
-        skippedFolderLoad.current = videoFolder.folderId;
-        const videoFolderData = await readFolder(videoFolder.folderId);
-        setItems(videoFolderData.items);
-        setFolderName(videoFolderData.folder.name);
-      } else {
-        setItems(id === "0" ? data.items.filter((item) => item.type === "video") : data.items);
-        setFolderName(data.folder.name);
-      }
+      const response = await fetch(`/api/files?folderid=${encodeURIComponent(id)}`, { cache: "no-store" });
+      const data = await response.json() as FolderResponse;
+      if (!response.ok) throw new Error(data.error || `Could not load this folder (${response.status}).`);
+      if (!data.folder || !Array.isArray(data.items)) throw new Error("pCloud returned an unexpected folder response.");
+      setItems(data.items);
+      setFolderName(data.folder.name);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load files from pCloud.");
       setItems([]);
@@ -94,20 +94,53 @@ export default function FilesPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (connection === "connected" && skippedFolderLoad.current === folderId) {
-      skippedFolderLoad.current = null;
-    } else if (connection === "connected") void loadFolder(folderId);
-    else if (connection === "disconnected") { setItems([]); setLoading(false); setError(""); }
-    else if (connection === "error") { setLoading(false); setError("Could not check the pCloud connection. Reload the page or reconnect your account."); }
-  }, [connection, folderId, loadFolder]);
+  const loadAllVideos = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/videos", { cache: "no-store" });
+      const data = await response.json() as AllVideosResponse;
+      if (!response.ok) throw new Error(data.error || `Could not load videos (${response.status}).`);
+      if (!Array.isArray(data.items)) throw new Error("pCloud returned an unexpected videos response.");
+      setItems(data.items);
+      setTruncated(Boolean(data.truncated));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load videos from pCloud.");
+      setItems([]);
+      setTruncated(false);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const visibleItems = items.filter((item) => item.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  useEffect(() => {
+    if (connection === "connected") {
+      if (mode === "all") void loadAllVideos();
+      else void loadFolder(folderId);
+    } else if (connection === "disconnected") {
+      setItems([]);
+      setLoading(false);
+      setError("");
+    } else if (connection === "error") {
+      setLoading(false);
+      setError("Could not check the pCloud connection. Reload the page or reconnect your account.");
+    }
+  }, [connection, folderId, mode, loadAllVideos, loadFolder]);
+
+  const query = filter.trim().toLowerCase();
+  const visibleItems = items.filter((item) =>
+    item.name.toLowerCase().includes(query) ||
+    (item.folderPath?.toLowerCase().includes(query) ?? false),
+  );
   const openFolder = (item: ListedItem) => {
     if (!item.folderId) return;
-    setBreadcrumbs((current) => [...current.slice(0, breadcrumbs.length), { id: item.folderId!, name: item.name }]);
+    setMode("folders");
+    setBreadcrumbs((current) => [...current, { id: item.folderId!, name: item.name }]);
   };
-  const openBreadcrumb = (index: number) => setBreadcrumbs((current) => current.slice(0, index + 1));
+  const openBreadcrumb = (index: number) => {
+    setMode("folders");
+    setBreadcrumbs((current) => current.slice(0, index + 1));
+  };
 
   async function openPlaylistDialog(item: ListedItem) {
     setPendingFile(item);
@@ -208,26 +241,46 @@ export default function FilesPage() {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [pendingFile]);
 
+  const emptyTitle = filter
+    ? "No matching files"
+    : mode === "all"
+      ? "No supported videos found"
+      : "This folder is empty";
+  const emptyCopy = filter
+    ? "Try a different search term."
+    : mode === "all"
+      ? "No supported video files were found across your pCloud folders."
+      : "There are no folders or videos in this pCloud folder.";
+
   return <div className="content">
     <PageHeading eyebrow="YOUR LIBRARY" title="My Files" description="Browse your pCloud folders and media." action={<button className="btn tv-focus" disabled title="Uploads are not available yet"><UploadCloud size={16}/> Upload</button>}/>
     <PCloudBanner/>
     <div className="toolbar">
-      <label className="search"><Search size={16}/><input aria-label="Filter files" placeholder="Filter this folder..." value={filter} onChange={(event) => setFilter(event.target.value)}/>{filter&&<button className="icon-btn" aria-label="Clear filter" onClick={()=>setFilter("")}>×</button>}</label>
-      <button className="btn btn-sm tv-focus" disabled title="Folder creation is not available yet"><FolderOpen size={15}/> New folder</button>
+      <div className="tabs" role="tablist" aria-label="Library view">
+        <button role="tab" aria-selected={mode==="folders"} className={`tab tv-focus ${mode==="folders"?"active":""}`} onClick={()=>setMode("folders")}><FolderOpen size={14} style={{verticalAlign:"-2px",marginRight:5}}/>Browse folders</button>
+        <button role="tab" aria-selected={mode==="all"} className={`tab tv-focus ${mode==="all"?"active":""}`} onClick={()=>setMode("all")}><Video size={14} style={{verticalAlign:"-2px",marginRight:5}}/>All videos</button>
+      </div>
+      <label className="search"><Search size={16}/><input aria-label="Filter files" placeholder={mode==="all"?"Filter all videos...":"Filter this folder..."} value={filter} onChange={(event) => setFilter(event.target.value)}/>{filter&&<button className="icon-btn" aria-label="Clear filter" onClick={()=>setFilter("")}>×</button>}</label>
       <div className="tabs" aria-label="View mode"><button className={`tab tv-focus ${view==="grid"?"active":""}`} onClick={()=>setView("grid")} aria-label="Grid view"><Grid2X2 size={15}/></button><button className={`tab tv-focus ${view==="list"?"active":""}`} onClick={()=>setView("list")} aria-label="List view"><List size={15}/></button></div>
     </div>
-    <nav aria-label="Folder breadcrumbs" style={{display:"flex",alignItems:"center",gap:7,color:"#64748b",fontSize:11,margin:"18px 0 13px",flexWrap:"wrap"}}>
-      <button className="text-link" onClick={()=>openBreadcrumb(0)}>My pCloud</button><span>›</span>
-      {breadcrumbs.map((crumb,index)=><span key={`${crumb.id}-${index}`} style={{display:"contents"}}>{index>0&&<span>›</span>}{index===breadcrumbs.length-1?<strong style={{color:"#1e293b"}}>{crumb.name||folderName}</strong>:<button className="text-link" onClick={()=>openBreadcrumb(index)}>{crumb.name}</button>}</span>)}
-    </nav>
+    {mode === "folders" ? (
+      <nav aria-label="Folder breadcrumbs" style={{display:"flex",alignItems:"center",gap:7,color:"#64748b",fontSize:11,margin:"18px 0 13px",flexWrap:"wrap"}}>
+        <button className="text-link" onClick={()=>openBreadcrumb(0)}>My pCloud</button><span>›</span>
+        {breadcrumbs.map((crumb,index)=><span key={`${crumb.id}-${index}`} style={{display:"contents"}}>{index>0&&<span>›</span>}{index===breadcrumbs.length-1?<strong style={{color:"#1e293b"}}>{crumb.name||folderName}</strong>:<button className="text-link" onClick={()=>openBreadcrumb(index)}>{crumb.name}</button>}</span>)}
+      </nav>
+    ) : (
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,color:"#64748b",fontSize:11,margin:"18px 0 13px",flexWrap:"wrap"}}>
+        <span>Showing {visibleItems.length} video{visibleItems.length===1?"":"s"} across your pCloud folders{truncated?" (first 500 folders scanned — use Browse folders for deeper folders)":""}.</span>
+      </div>
+    )}
     {notice&&<div className="notice notice-success" role="status">{notice}<button className="icon-btn" aria-label="Dismiss message" onClick={()=>setNotice("")} style={{float:"right",padding:0}}><X size={15}/></button></div>}
-    {error?<div className="card"><EmptyState kind="files" title="Could not load pCloud files" copy={error} action={connection==="disconnected"?<a className="btn btn-primary btn-sm tv-focus" href="/api/auth/pcloud">Connect pCloud</a>:<button className="btn btn-sm tv-focus" onClick={()=>void loadFolder(folderId)}>Retry</button>}/></div>
+    {error?<div className="card"><EmptyState kind="files" title="Could not load pCloud files" copy={error} action={connection==="disconnected"?<a className="btn btn-primary btn-sm tv-focus" href="/api/auth/pcloud">Connect pCloud</a>:<button className="btn btn-sm tv-focus" onClick={()=>void (mode==="all"?loadAllVideos():loadFolder(folderId))}>Retry</button>}/></div>
     :connection==="disconnected"?<div className="card"><EmptyState kind="files" title="Connect pCloud to see your files" copy="Sign in to load real folders and videos from your pCloud account." action={<a className="btn btn-primary btn-sm tv-focus" href="/api/auth/pcloud">Connect pCloud</a>}/></div>
-    :loading||connection==="checking"?<div className="card" aria-label="Loading files" aria-busy="true"><div className="empty-state"><div className="empty-icon"><FolderOpen size={22}/></div><strong>Loading your pCloud files…</strong><p>Fetching folders and videos from your account.</p></div></div>
-    :visibleItems.length===0?<div className="card"><EmptyState kind="files" title={filter?"No matching files":"This folder is empty"} copy={filter?"Try a different search term.":"There are no folders or videos in this pCloud folder."}/></div>
-    :view==="grid"?<div className="file-grid">{visibleItems.map(item=>item.type==="folder"?<button key={item.id} className="card file-card tv-focus folder-card" onClick={()=>openFolder(item)}><div className="thumbnail folder-thumbnail"><Folder size={42} fill="#4d8df0" strokeWidth={1.5}/></div><div className="file-info"><FolderOpen size={17} className="folder-icon"/><span style={{minWidth:0}}><strong title={item.name}>{item.name}</strong><small>Folder · {readableDate(item.modified)}</small></span></div></button>:<div key={item.id} className="card file-card"><div className="thumbnail video-thumbnail"><FileVideo size={33}/><span className="play-badge"><Play size={17} fill="currentColor"/></span>{item.duration&&<span className="duration">{item.duration}</span>}</div><div className="file-info"><FileVideo size={17} className="folder-icon"/><span style={{minWidth:0,flex:1}}><strong title={item.name}>{item.name}</strong><small>{formatBytes(item.size)} · {readableDate(item.modified)}</small></span><button className="btn btn-sm tv-focus" title="Add to playlist" aria-label={`Add ${item.name} to a playlist`} onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></div></div>)}</div>
-    :<div className="card"><div className="list-head"><span>Name</span><span>Type</span><span>Modified</span><span>Size</span></div>{visibleItems.map(item=><div className="list-row" key={item.id}><span className="list-title">{item.type==="folder"?<Folder size={17} className="folder-icon"/>:<FileVideo size={17} className="folder-icon"/>}{item.type==="folder"?<button className="text-link" onClick={()=>openFolder(item)}>{item.name}</button>:<><strong>{item.name}</strong><button className="text-link tv-focus" aria-label={`Add ${item.name} to a playlist`} title="Add to playlist" onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></>}</span><span>{item.type==="folder"?"Folder":"Video"}</span><span>{readableDate(item.modified)}</span><span>{item.type==="folder"?"—":formatBytes(item.size)}</span></div>)}</div>}
-    <div className="section" style={{display:"flex",gap:8,alignItems:"center",color:"#64748b",fontSize:11}}><FileVideo size={15}/> Showing supported videos; My Videos opens automatically and its nested folders remain browsable.</div>
+    :loading||connection==="checking"?<div className="card" aria-label="Loading files" aria-busy="true"><div className="empty-state"><div className="empty-icon"><FolderOpen size={22}/></div><strong>{mode==="all"?"Scanning your pCloud library…":"Loading your pCloud files…"}</strong><p>{mode==="all"?"Finding videos across your folders and subfolders.":"Fetching folders and videos from your account."}</p></div></div>
+    :visibleItems.length===0?<div className="card"><EmptyState kind="files" title={emptyTitle} copy={emptyCopy}/></div>
+    :view==="grid"?<div className="file-grid">{visibleItems.map(item=>item.type==="folder"?<button key={item.id} className="card file-card tv-focus folder-card" onClick={()=>openFolder(item)}><div className="thumbnail folder-thumbnail"><Folder size={42} fill="#4d8df0" strokeWidth={1.5}/></div><div className="file-info"><FolderOpen size={17} className="folder-icon"/><span style={{minWidth:0}}><strong title={item.name}>{item.name}</strong><small>Folder · {readableDate(item.modified)}</small></span></div></button>:<div key={item.id} className="card file-card"><Link href={playerHref(item)} className="thumbnail video-thumbnail tv-focus" aria-label={`Play ${item.name}`}><FileVideo size={33}/><span className="play-badge"><Play size={17} fill="currentColor"/></span>{item.duration&&<span className="duration">{item.duration}</span>}</Link><div className="file-info"><FileVideo size={17} className="folder-icon"/><span style={{minWidth:0,flex:1}}><Link href={playerHref(item)} className="tv-focus" style={{display:"block"}}><strong title={item.name}>{item.name}</strong></Link><small title={item.folderPath}>{item.folderPath ? `${item.folderPath} · ` : ""}{formatBytes(item.size)} · {readableDate(item.modified)}</small></span><button className="btn btn-sm tv-focus" title="Add to playlist" aria-label={`Add ${item.name} to a playlist`} onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></div></div>)}</div>
+    :<div className="card"><div className="list-head"><span>Name</span><span>{mode==="all"?"Folder":"Type"}</span><span>Modified</span><span>Size</span></div>{visibleItems.map(item=><div className="list-row" key={item.id}><span className="list-title">{item.type==="folder"?<Folder size={17} className="folder-icon"/>:<FileVideo size={17} className="folder-icon"/>}{item.type==="folder"?<button className="text-link" onClick={()=>openFolder(item)}>{item.name}</button>:<><Link href={playerHref(item)} className="text-link tv-focus" style={{minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`Play ${item.name}`}>{item.name}</Link><button className="text-link tv-focus" aria-label={`Add ${item.name} to a playlist`} title="Add to playlist" onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></>}</span><span title={item.folderPath}>{item.type==="folder"?"Folder":(item.folderPath||"Root")}</span><span>{readableDate(item.modified)}</span><span>{item.type==="folder"?"—":formatBytes(item.size)}</span></div>)}</div>}
+    <div className="section" style={{display:"flex",gap:8,alignItems:"center",color:"#64748b",fontSize:11}}><FileVideo size={15}/> Browse all pCloud folders or switch to All videos to view every supported video across folders.</div>
     {pendingFile&&<div className="modal-backdrop" onMouseDown={(event)=>{if(event.target===event.currentTarget)closePlaylistDialog()}}><section className="card playlist-modal" role="dialog" aria-modal="true" aria-labelledby="file-playlist-title">
       <button className="icon-btn modal-close tv-focus" aria-label="Close dialog" onClick={closePlaylistDialog}><X size={18}/></button>
       {playlistDialogError&&<div className="notice modal-error" role="alert">{playlistDialogError}</div>}

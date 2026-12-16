@@ -1,34 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { callPCloudApi, getPCloudApiStatus, PCloudApiError, PCloudMetadata, toPCloudListedItem } from "@/lib/pcloud-api";
+import { callPCloudApi, PCloudMetadata, toPCloudListedItem } from "@/lib/pcloud-api";
+import { pcloudErrorResponse } from "@/lib/pcloud-http";
 import { getPCloudSession } from "@/lib/pcloud-session";
 
 type ListFolderResponse = {
   result: number;
   metadata?: PCloudMetadata;
 };
-
-function errorResponse(error: unknown) {
-  if (error instanceof PCloudApiError) {
-    console.error("[pcloud-files]", {
-      method: error.method,
-      result: error.result,
-      httpStatus: error.httpStatus,
-      message: error.message,
-    });
-    return NextResponse.json(
-      { error: error.message, pcloudResult: error.result },
-      { status: getPCloudApiStatus(error), headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
-  console.error("[pcloud-files]", {
-    errorType: error instanceof Error ? error.name : "UnknownError",
-  });
-  return NextResponse.json(
-    { error: "Could not load files from pCloud." },
-    { status: 502, headers: { "Cache-Control": "no-store" } },
-  );
-}
 
 export async function GET(request: NextRequest) {
   const session = getPCloudSession(request);
@@ -64,6 +42,6 @@ export async function GET(request: NextRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    return errorResponse(error);
+    return pcloudErrorResponse("[pcloud-files]", "Could not load files from pCloud.", error);
   }
 }

@@ -25,6 +25,7 @@ export type PCloudListedItem = {
   size?: number;
   contentType?: string;
   duration?: string;
+  folderPath?: string;
 };
 
 type PCloudApiEnvelope = {
@@ -88,11 +89,20 @@ export function isPCloudVideo(item: PCloudMetadata) {
   if (item.isfolder) return false;
   const name = item.name ?? "";
   const contentType = item.contenttype?.toLowerCase();
-  if (contentType?.startsWith("video/")) return true;
+  if (contentType?.startsWith("video/") || contentType === "application/mp4") return true;
   // Explicit non-video MIME types take precedence, but generic MIME metadata
   // should not hide a video whose filename has a supported video extension.
-  if (contentType && contentType !== "application/octet-stream") return false;
-  return /\.(mp4|m4v|mov|mkv|avi|webm|wmv|flv|mpeg|mpg|3gp)$/i.test(name);
+  if (
+    contentType &&
+    contentType !== "application/octet-stream" &&
+    contentType !== "binary/octet-stream"
+  ) {
+    return false;
+  }
+  if (/\.(mp4|m4v|mov|mkv|avi|webm|wmv|flv|mpeg|mpg|3gp|3g2|ts|mts|m2ts|ogv)$/i.test(name)) {
+    return true;
+  }
+  return item.category === 4;
 }
 
 function getIdentifier(item: PCloudMetadata, prefix: "d" | "f", numericId?: number | string) {
