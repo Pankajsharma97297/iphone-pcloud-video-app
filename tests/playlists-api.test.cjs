@@ -90,7 +90,7 @@ function request(pathname, method = "GET", body) {
 }
 
 test("playlist API filters non-video entries and persists removals and playlist deletion", async (t) => {
-  await t.test("keeps video and audio entries while filtering image and document records out", async () => {
+  await t.test("filters image, audio, and document records out of playlist responses", async () => {
     rows = [playlistRow([
       { id: "v1", fileId: "10", name: "movie.mp4", contentType: "video/mp4", startSeconds: 0, endSeconds: null },
       { id: "a1", fileId: "14", name: "song.mp3", contentType: "audio/mpeg", startSeconds: 0, endSeconds: null },
@@ -102,7 +102,7 @@ test("playlist API filters non-video entries and persists removals and playlist 
     const response = await listPlaylists(request("/api/playlists"));
     const body = await response.json();
     assert.equal(response.status, 200);
-    assert.deepEqual(body.playlists[0].entries.map((entry) => entry.id), ["v1", "a1"]);
+    assert.deepEqual(body.playlists[0].entries.map((entry) => entry.id), ["v1"]);
   });
 
   await t.test("removes a video from the stored playlist so it stays removed after reload", async () => {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPCloudOwnerId } from "@/lib/pcloud-owner";
-import { isPCloudMedia } from "@/lib/pcloud-api";
+import { isPCloudVideo } from "@/lib/pcloud-api";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 type PlaylistEntry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
@@ -19,7 +19,7 @@ function validateEntries(value: unknown): value is PlaylistEntry[] {
       typeof item.fileId === "string" && /^\d{1,20}$/.test(item.fileId) &&
       typeof item.name === "string" && item.name.length <= 1024 &&
     (item.contentType === undefined || (typeof item.contentType === "string" && item.contentType.length <= 255)) &&
-    isPCloudMedia({ name: item.name, contenttype: typeof item.contentType === "string" ? item.contentType : undefined }) &&
+    isPCloudVideo({ name: item.name, contenttype: typeof item.contentType === "string" ? item.contentType : undefined }) &&
       typeof item.startSeconds === "number" && Number.isFinite(item.startSeconds) && item.startSeconds >= 0 &&
       (item.endSeconds === null || (typeof item.endSeconds === "number" && Number.isFinite(item.endSeconds) && item.endSeconds >= item.startSeconds));
   });

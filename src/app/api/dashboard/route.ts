@@ -32,10 +32,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         folderCount: library.folderCount,
-        videoCount: library.videoCount,
-        audioCount: library.audioCount,
-        mediaCount: library.items.length,
-        items: library.items,
+        videoCount: library.videos.length,
+        items: library.videos,
         truncated: library.truncated,
         usedBytes: toBytes(userInfo.usedquota),
         quotaBytes: toBytes(userInfo.quota),

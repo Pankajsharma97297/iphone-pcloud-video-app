@@ -1,5 +1,6 @@
 import {
   callPCloudApi,
+  isExcludedRootFolder,
   toPCloudListedItem,
   type PCloudListedItem,
   type PCloudMetadata,
@@ -12,9 +13,7 @@ export type ListFolderResponse = {
 };
 
 export type PCloudLibraryScanResult = {
-  items: PCloudListedItem[];
-  videoCount: number;
-  audioCount: number;
+  videos: PCloudListedItem[];
   folderCount: number;
   scannedFolders: number;
   truncated: boolean;
@@ -51,31 +50,29 @@ export async function scanPCloudLibrary(
 
   const visitedFolders = new Set<string>(["0"]);
   const seenFileIds = new Set<string>();
-  const items: PCloudListedItem[] = [];
+  const videos: PCloudListedItem[] = [];
   const queue: FolderQueueItem[] = [];
   let folderCount = 0;
-  let videoCount = 0;
-  let audioCount = 0;
   let scannedFolders = 1;
   let truncated = false;
 
   function collectContents(contents: PCloudMetadata[] | undefined, folderPath: string) {
+    const isRoot = folderPath === "";
     for (const entry of contents ?? []) {
       const listed = toPCloudListedItem(entry);
       if (!listed) continue;
 
       if (listed.type === "folder" && listed.folderId) {
+        if (isRoot && isExcludedRootFolder(listed.name)) continue;
         if (visitedFolders.has(listed.folderId)) continue;
         visitedFolders.add(listed.folderId);
         folderCount += 1;
         const nextPath = folderPath ? `${folderPath} / ${listed.name}` : listed.name;
         queue.push({ folderId: listed.folderId, folderPath: nextPath });
-      } else if ((listed.type === "video" || listed.type === "audio") && listed.fileId) {
+      } else if (listed.type === "video" && listed.fileId) {
         if (seenFileIds.has(listed.fileId)) continue;
         seenFileIds.add(listed.fileId);
-        if (listed.type === "video") videoCount += 1;
-        else audioCount += 1;
-        items.push(folderPath ? { ...listed, folderPath } : listed);
+        videos.push(folderPath ? { ...listed, folderPath } : listed);
       }
     }
   }
@@ -115,9 +112,7 @@ export async function scanPCloudLibrary(
   }
 
   return {
-    items,
-    videoCount,
-    audioCount,
+    videos,
     folderCount,
     scannedFolders,
     truncated,

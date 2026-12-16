@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Clock3, Copy, FileVideo, ListMusic, Music, Play, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock3, Copy, FileVideo, ListMusic, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { PageHeading } from "@/components/app-shell";
 import { EmptyState, PCloudBanner } from "@/components/ui";
-import { isPCloudAudio } from "@/lib/pcloud-api";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 
 type Entry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
@@ -18,14 +17,12 @@ function formatTime(seconds: number | null) {
   return `${String(Math.floor(whole / 60)).padStart(2,"0")}:${String(whole % 60).padStart(2,"0")}`;
 }
 
-function PlaylistVideoThumbnail({ fileId, name, contentType }: { fileId: string; name: string; contentType?: string }) {
+function PlaylistVideoThumbnail({ fileId, name }: { fileId: string; name: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [shouldLoad, setShouldLoad] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
-  const audio = isPCloudAudio({ name, contenttype: contentType });
 
   useEffect(() => {
-    if (audio) return;
     const container = containerRef.current;
     if (!container) return;
     if (!("IntersectionObserver" in window)) {
@@ -40,11 +37,11 @@ function PlaylistVideoThumbnail({ fileId, name, contentType }: { fileId: string;
     }, { rootMargin: "160px" });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [audio]);
+  }, []);
 
   return <div className="playlist-thumbnail-frame" ref={containerRef}>
-    {!audio&&shouldLoad&&<video className="playlist-video-thumb" src={`/api/pcloud/stream/${encodeURIComponent(fileId)}`} muted playsInline preload="metadata" aria-label={`${name} thumbnail`} onLoadedMetadata={(event)=>{const duration=event.currentTarget.duration;if(Number.isFinite(duration)&&duration>0)event.currentTarget.currentTime=Math.min(1,duration/2)}} onLoadedData={()=>setFrameReady(true)} onError={()=>setFrameReady(false)}/>}
-    {!frameReady&&<div className="playlist-cover-video">{audio?<Music size={34}/>:<FileVideo size={34}/>}<span><Play size={14} fill="currentColor"/></span></div>}
+    {shouldLoad&&<video className="playlist-video-thumb" src={`/api/pcloud/stream/${encodeURIComponent(fileId)}`} muted playsInline preload="metadata" aria-label={`${name} thumbnail`} onLoadedMetadata={(event)=>{const duration=event.currentTarget.duration;if(Number.isFinite(duration)&&duration>0)event.currentTarget.currentTime=Math.min(1,duration/2)}} onLoadedData={()=>setFrameReady(true)} onError={()=>setFrameReady(false)}/>}
+    {!frameReady&&<div className="playlist-cover-video"><FileVideo size={34}/><span><Play size={14} fill="currentColor"/></span></div>}
   </div>;
 }
 
@@ -187,7 +184,7 @@ export default function PlaylistsPage() {
     {loading?<div className="card"><div className="empty-state"><div className="empty-icon"><ListMusic size={21}/></div><strong>Loading saved playlists…</strong></div></div>
     :!error&&playlists.length===0?<div className="card section"><EmptyState kind="playlists" title="No saved playlists yet" copy="Create a playlist, then add videos from My Files. Playlists are saved to Supabase and scoped to your pCloud account." action={<button className="btn btn-primary btn-sm tv-focus" onClick={()=>{setError("");setCreating(true)}}><Plus size={14}/> Create playlist</button>}/></div>
     :!error&&visible.length===0?<div className="card section"><EmptyState kind="playlists" title="No matching playlists" copy="Try another search."/></div>
-    :<div className="playlist-workspace section"><section><div className="section-heading"><h2>My Playlists</h2><span className="stat-foot">{visible.length} saved</span></div><div className="playlist-grid">{visible.map((playlist)=><article key={playlist.id} className={`card playlist-card ${selectedId===playlist.id?"selected-playlist":""}`}><button className="playlist-open tv-focus" onClick={()=>{setSelectedId(playlist.id);if(pendingFile)void appendFile(playlist,pendingFile)}} aria-label={`Open ${playlist.name}`}><div className="playlist-cover">{playlist.entries?.[0]?<><PlaylistVideoThumbnail fileId={playlist.entries[0].fileId} name={playlist.entries[0].name} contentType={playlist.entries[0].contentType}/><small title={playlist.entries[0].name}>{playlist.entries[0].name}</small></>:<ListMusic size={27}/>}</div><strong>{playlist.name}</strong><small>{playlist.entries?.length??0} items</small><div className="playlist-card-foot"><small>Updated {new Date(playlist.updated_at).toLocaleDateString()}</small><span className="text-link">{pendingFile?"Add here":"Open details"}</span></div></button><div className="playlist-card-actions"><button className="text-link tv-focus" onClick={()=>setSelectedId(playlist.id)}>Edit details</button><button className="playlist-delete-link tv-focus" onClick={()=>void deletePlaylist(playlist)} disabled={saving}><Trash2 size={14}/> Delete</button></div></article>)}</div></section>
+    :<div className="playlist-workspace section"><section><div className="section-heading"><h2>My Playlists</h2><span className="stat-foot">{visible.length} saved</span></div><div className="playlist-grid">{visible.map((playlist)=><article key={playlist.id} className={`card playlist-card ${selectedId===playlist.id?"selected-playlist":""}`}><button className="playlist-open tv-focus" onClick={()=>{setSelectedId(playlist.id);if(pendingFile)void appendFile(playlist,pendingFile)}} aria-label={`Open ${playlist.name}`}><div className="playlist-cover">{playlist.entries?.[0]?<><PlaylistVideoThumbnail fileId={playlist.entries[0].fileId} name={playlist.entries[0].name}/><small title={playlist.entries[0].name}>{playlist.entries[0].name}</small></>:<ListMusic size={27}/>}</div><strong>{playlist.name}</strong><small>{playlist.entries?.length??0} videos</small><div className="playlist-card-foot"><small>Updated {new Date(playlist.updated_at).toLocaleDateString()}</small><span className="text-link">{pendingFile?"Add here":"Open details"}</span></div></button><div className="playlist-card-actions"><button className="text-link tv-focus" onClick={()=>setSelectedId(playlist.id)}>Edit details</button><button className="playlist-delete-link tv-focus" onClick={()=>void deletePlaylist(playlist)} disabled={saving}><Trash2 size={14}/> Delete</button></div></article>)}</div></section>
     {selected&&<section className="card playlist-editor"><div className="section-heading"><div><p className="eyebrow">PLAYLIST DETAILS</p><h2>{selected.name}</h2></div><div className="toolbar">{entries.length>0&&<Link className="btn btn-primary btn-sm tv-focus" href={`/player?playlist=${encodeURIComponent(selected.id)}`}><Play size={14} fill="currentColor"/> Play</Link>}<button className="btn btn-sm tv-focus" onClick={()=>void persist(selected,{name:draftName,entries})} disabled={saving}><span>{saving?"Saving…":"Save changes"}</span></button><button className="btn btn-sm tv-focus" aria-label="Delete playlist" title="Delete playlist" onClick={()=>void deletePlaylist(selected)} disabled={saving}><Trash2 size={15}/></button></div></div>
       <label className="playlist-name-label">Playlist name<input className="playlist-name-input" value={draftName} maxLength={100} onChange={(event)=>setDraftName(event.target.value)}/></label>
       {entries.length===0?<EmptyState kind="videos" title="No videos in this playlist" copy="Browse My Files and use the add button on a video to place it in this playlist."/>:<><h3 className="video-list-heading">Video List</h3><div className="entry-list">{entries.map((entry,index)=><article key={entry.id} className="playlist-entry" draggable onDragStart={()=>setDragIndex(index)} onDragOver={(event)=>event.preventDefault()} onDrop={()=>{if(dragIndex!==null)moveEntry(dragIndex,index);setDragIndex(null)}}><div className="entry-index">{index+1}</div><div className="entry-main"><strong title={entry.name}>{entry.name}</strong><small><Clock3 size={12}/> {formatTime(entry.startSeconds)} – {formatTime(entry.endSeconds)}</small><div className="entry-times"><label>Start (seconds)<input type="number" min="0" step="1" value={entry.startSeconds} onChange={(event)=>updateEntry(index,{startSeconds:Math.max(0,Number(event.target.value)||0)})}/></label><label>End (seconds)<input type="number" min="0" step="1" placeholder="Video end" value={entry.endSeconds??""} onChange={(event)=>{const next=event.target.value===""?null:Math.max(0,Number(event.target.value)||0);updateEntry(index,{endSeconds:next})}}/></label></div></div><div className="entry-actions"><button className="icon-btn tv-focus" title="Move up" aria-label={`Move ${entry.name} up`} onClick={()=>moveEntry(index,index-1)} disabled={saving}><ArrowUp size={15}/></button><button className="icon-btn tv-focus" title="Move down" aria-label={`Move ${entry.name} down`} onClick={()=>moveEntry(index,index+1)} disabled={saving}><ArrowDown size={15}/></button><button className="icon-btn tv-focus" title="Duplicate entry" aria-label={`Duplicate ${entry.name}`} onClick={()=>setEntries((current)=>{const duplicate={...entry,id:crypto.randomUUID()};return [...current.slice(0,index+1),duplicate,...current.slice(index+1)]})} disabled={saving}><Copy size={15}/></button><button className="icon-btn tv-focus" title="Remove entry" aria-label={`Remove ${entry.name}`} onClick={()=>void removeEntry(index)} disabled={saving}><Trash2 size={15}/></button></div></article>)}</div></>}
