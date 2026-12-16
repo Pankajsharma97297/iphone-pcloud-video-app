@@ -18,7 +18,7 @@ export type PCloudMetadata = {
 export type PCloudListedItem = {
   id: string;
   name: string;
-  type: "folder" | "video";
+  type: "folder" | "video" | "audio";
   folderId?: string;
   fileId?: string;
   modified?: string;
@@ -32,6 +32,10 @@ type PCloudApiEnvelope = {
   result?: number;
   error?: string;
 };
+
+const GENERIC_MIME_TYPES = new Set(["application/octet-stream", "binary/octet-stream"]);
+const VIDEO_EXTENSIONS = /\.(mp4|m4v|mov|mkv|avi|webm|wmv|flv|mpeg|mpg|3gp|3g2|ts|mts|m2ts|ogv)$/i;
+const AUDIO_EXTENSIONS = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|wma|alac|aiff|aif)$/i;
 
 export class PCloudApiError extends Error {
   constructor(
@@ -92,17 +96,21 @@ export function isPCloudVideo(item: PCloudMetadata) {
   if (contentType?.startsWith("video/") || contentType === "application/mp4") return true;
   // Explicit non-video MIME types take precedence, but generic MIME metadata
   // should not hide a video whose filename has a supported video extension.
-  if (
-    contentType &&
-    contentType !== "application/octet-stream" &&
-    contentType !== "binary/octet-stream"
-  ) {
-    return false;
-  }
-  if (/\.(mp4|m4v|mov|mkv|avi|webm|wmv|flv|mpeg|mpg|3gp|3g2|ts|mts|m2ts|ogv)$/i.test(name)) {
-    return true;
-  }
-  return item.category === 4;
+  if (contentType && !GENERIC_MIME_TYPES.has(contentType)) return false;
+  return VIDEO_EXTENSIONS.test(name);
+}
+
+export function isPCloudAudio(item: PCloudMetadata) {
+  if (item.isfolder) return false;
+  const name = item.name ?? "";
+  const contentType = item.contenttype?.toLowerCase();
+  if (contentType?.startsWith("audio/") || contentType === "application/ogg") return true;
+  if (contentType && !GENERIC_MIME_TYPES.has(contentType)) return false;
+  return AUDIO_EXTENSIONS.test(name);
+}
+
+export function isPCloudMedia(item: PCloudMetadata) {
+  return isPCloudVideo(item) || isPCloudAudio(item);
 }
 
 function getIdentifier(item: PCloudMetadata, prefix: "d" | "f", numericId?: number | string) {
@@ -129,13 +137,14 @@ export function toPCloudListedItem(item: PCloudMetadata): PCloudListedItem | nul
       modified: item.modified,
     };
   }
-  if (!isPCloudVideo(item)) return null;
+  const mediaType = isPCloudVideo(item) ? "video" : isPCloudAudio(item) ? "audio" : null;
+  if (!mediaType) return null;
   const fileId = getIdentifier(item, "f", item.fileid);
   if (fileId === undefined) return null;
   return {
     id: `f${fileId}`,
     name: item.name,
-    type: "video",
+    type: mediaType,
     fileId,
     modified: item.modified,
     size: parseSize(item.size),

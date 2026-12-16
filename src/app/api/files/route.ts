@@ -35,7 +35,12 @@ export async function GET(request: NextRequest) {
     const items = (metadata.contents ?? [])
       .map(toPCloudListedItem)
       .filter((item) => item !== null)
-      .sort((a, b) => a.type === b.type ? a.name.localeCompare(b.name) : a.type === "folder" ? -1 : 1);
+      .sort((a, b) => {
+        const aIsFolder = a.type === "folder";
+        const bIsFolder = b.type === "folder";
+        if (aIsFolder !== bIsFolder) return aIsFolder ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
 
     return NextResponse.json(
       { folder: { id: folderId, name: metadata.name ?? "Folder" }, items },

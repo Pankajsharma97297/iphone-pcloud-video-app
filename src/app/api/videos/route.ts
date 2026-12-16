@@ -7,7 +7,7 @@ export async function GET(request: NextRequest) {
   const session = getPCloudSession(request);
   if (!session) {
     return NextResponse.json(
-      { error: "Connect pCloud to load your videos." },
+      { error: "Connect pCloud to load your media library." },
       { status: 401, headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -18,11 +18,17 @@ export async function GET(request: NextRequest) {
       concurrency: 8,
       maxDurationMs: 14000,
     });
-    const items = [...scan.videos].sort((a, b) => a.name.localeCompare(b.name));
+    const kind = request.nextUrl.searchParams.get("kind");
+    const filtered = kind === "video" || kind === "audio"
+      ? scan.items.filter((item) => item.type === kind)
+      : scan.items;
+    const items = [...filtered].sort((a, b) => a.name.localeCompare(b.name));
     return NextResponse.json(
       {
         items,
-        videoCount: items.length,
+        videoCount: scan.videoCount,
+        audioCount: scan.audioCount,
+        mediaCount: scan.items.length,
         folderCount: scan.folderCount,
         scannedFolders: scan.scannedFolders,
         truncated: scan.truncated,
@@ -30,6 +36,6 @@ export async function GET(request: NextRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    return pcloudErrorResponse("[pcloud-videos]", "Could not load videos from pCloud.", error);
+    return pcloudErrorResponse("[pcloud-videos]", "Could not load media from pCloud.", error);
   }
 }

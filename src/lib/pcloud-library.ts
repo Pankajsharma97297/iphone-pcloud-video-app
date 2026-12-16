@@ -12,7 +12,9 @@ export type ListFolderResponse = {
 };
 
 export type PCloudLibraryScanResult = {
-  videos: PCloudListedItem[];
+  items: PCloudListedItem[];
+  videoCount: number;
+  audioCount: number;
   folderCount: number;
   scannedFolders: number;
   truncated: boolean;
@@ -49,9 +51,11 @@ export async function scanPCloudLibrary(
 
   const visitedFolders = new Set<string>(["0"]);
   const seenFileIds = new Set<string>();
-  const videos: PCloudListedItem[] = [];
+  const items: PCloudListedItem[] = [];
   const queue: FolderQueueItem[] = [];
   let folderCount = 0;
+  let videoCount = 0;
+  let audioCount = 0;
   let scannedFolders = 1;
   let truncated = false;
 
@@ -66,10 +70,12 @@ export async function scanPCloudLibrary(
         folderCount += 1;
         const nextPath = folderPath ? `${folderPath} / ${listed.name}` : listed.name;
         queue.push({ folderId: listed.folderId, folderPath: nextPath });
-      } else if (listed.type === "video" && listed.fileId) {
+      } else if ((listed.type === "video" || listed.type === "audio") && listed.fileId) {
         if (seenFileIds.has(listed.fileId)) continue;
         seenFileIds.add(listed.fileId);
-        videos.push(folderPath ? { ...listed, folderPath } : listed);
+        if (listed.type === "video") videoCount += 1;
+        else audioCount += 1;
+        items.push(folderPath ? { ...listed, folderPath } : listed);
       }
     }
   }
@@ -109,7 +115,9 @@ export async function scanPCloudLibrary(
   }
 
   return {
-    videos,
+    items,
+    videoCount,
+    audioCount,
     folderCount,
     scannedFolders,
     truncated,

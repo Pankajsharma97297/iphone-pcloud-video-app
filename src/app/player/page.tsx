@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Maximize, Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import { Maximize, Music, Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { PageHeading } from "@/components/app-shell";
+import { isPCloudAudio } from "@/lib/pcloud-api";
 import { loadPlaybackResume, savePlaybackResume } from "@/lib/playback-resume";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 
-type Entry = { id: string; fileId: string; name: string; startSeconds: number; endSeconds: number | null };
+type Entry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
 type Playlist = { id: string; name: string; entries: Entry[] };
 type ApiResult = { playlists?: Playlist[]; error?: string };
 
@@ -237,11 +238,13 @@ export default function PlayerPage() {
 
   const clipEnd = active?.endSeconds ?? duration;
   const progressMax = Math.max(active?.startSeconds ?? 0, clipEnd);
+  const isAudio = active ? isPCloudAudio({ name: active.name, contenttype: active.contentType }) : false;
 
-  return <div className="content"><PageHeading eyebrow="NOW PLAYING" title="Media Player" description="Play private pCloud videos directly or from your saved playlists."/><div className="player-layout"><section>
+  return <div className="content"><PageHeading eyebrow="NOW PLAYING" title="Media Player" description="Play private pCloud videos and audio directly or from your saved playlists."/><div className="player-layout"><section>
     <div className="card player-card"><div className="video-surface" style={{display:"block",minHeight:0,aspectRatio:"16 / 9"}}>
-      <video ref={videoRef} key={active?.id??"empty"} src={source||undefined} aria-label={active?`Playing ${active.name}`:"pCloud video playback"} controls={false} playsInline preload="metadata" onLoadedMetadata={onLoadedMetadata} onTimeUpdate={onTimeUpdate} onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}} onEnded={advance} onError={()=>setError("pCloud could not stream this video. Check whether the private file is available and encoded in a browser-supported format.")} style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}/>
-      {!active&&<div className="video-center" style={{position:"absolute",inset:0}}><div className="cloud-mark"><Play size={25}/></div><strong style={{color:"#e2e8f0",fontSize:14}}>Ready when you are</strong><span>Choose a video from My Files or select a saved playlist.</span><Link href="/files" className="btn btn-primary btn-sm tv-focus" style={{marginTop:4}}>Browse pCloud files</Link></div>}
+      <video ref={videoRef} key={active?.id??"empty"} src={source||undefined} aria-label={active?`Playing ${active.name}`:"pCloud media playback"} controls={false} playsInline preload="metadata" onLoadedMetadata={onLoadedMetadata} onTimeUpdate={onTimeUpdate} onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}} onEnded={advance} onError={()=>setError("pCloud could not stream this file. Check whether the private file is available and encoded in a browser-supported format.")} style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}/>
+      {active&&isAudio&&<div className="video-center" style={{position:"absolute",inset:0,pointerEvents:"none"}}><div className="cloud-mark"><Music size={26}/></div><strong style={{color:"#e2e8f0",fontSize:15,maxWidth:"80%",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{active.name}</strong><span>Audio · Private pCloud stream</span></div>}
+      {!active&&<div className="video-center" style={{position:"absolute",inset:0}}><div className="cloud-mark"><Play size={25}/></div><strong style={{color:"#e2e8f0",fontSize:14}}>Ready when you are</strong><span>Choose a video or audio file from My Files, or select a saved playlist.</span><Link href="/files" className="btn btn-primary btn-sm tv-focus" style={{marginTop:4}}>Browse pCloud files</Link></div>}
       {error&&active&&<div role="alert" style={{position:"absolute",inset:"auto 12px 12px",padding:12,borderRadius:10,background:"#1f2937eF",color:"#fecaca",fontSize:12}}>{error}</div>}
     </div>
       <div className="controls"><input className="timeline" type="range" aria-label="Playback position" min={active?.startSeconds??0} max={progressMax||1} step="0.1" value={Math.min(position,progressMax||0)} onChange={(event)=>seek(Number(event.target.value))} disabled={!active||duration===0} style={{width:"100%",accentColor:"#1769ff"}}/><div className="controls-row"><div className="control-group"><button className="control tv-focus" aria-label="Previous entry" onClick={()=>stepTo(entryIndex-1,playing)} disabled={!active||Boolean(directEntry)||entryIndex===0}><SkipBack size={18}/></button><button className="control control-main tv-focus" aria-label={playing?"Pause":"Play"} onClick={()=>void toggle()} disabled={!active}>{playing?<Pause size={18}/>:<Play size={18} fill="currentColor"/>}</button><button className="control tv-focus" aria-label="Next entry" onClick={()=>stepTo(entryIndex+1,playing)} disabled={!active||Boolean(directEntry)||entryIndex>=entries.length-1}><SkipForward size={18}/></button><span className="timecode">{active?time(position):"00:00"} / {active?time(clipEnd):"00:00"}</span></div><div className="control-group"><Volume2 size={18}/><input type="range" aria-label="Volume" min="0" max="1" step="0.05" value={volume} onChange={(event)=>{const next=Number(event.target.value);setVolume(next);if(videoRef.current)videoRef.current.volume=next}} style={{width:90,accentColor:"#60a5fa"}}/><button className="control tv-focus" aria-label="Fullscreen" onClick={()=>void videoRef.current?.requestFullscreen()} disabled={!active}><Maximize size={17}/></button></div></div></div>

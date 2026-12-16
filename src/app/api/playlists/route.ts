@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPCloudOwnerId } from "@/lib/pcloud-owner";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { isPCloudVideo } from "@/lib/pcloud-api";
+import { isPCloudMedia } from "@/lib/pcloud-api";
 
 function databaseError(operation: string, error: { code?: string; message?: string; details?: string }) {
   // Keep full database errors in the server log only. Codes are useful for
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
         const name = item.name;
         if (typeof name !== "string") return false;
         const contentType = typeof item.contentType === "string" ? item.contentType : undefined;
-        return isPCloudVideo({ name, contenttype: contentType });
+        return isPCloudMedia({ name, contenttype: contentType });
       })
       : [],
   }));
