@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, FolderOpen, HardDrive, ListMusic, Play, Plus, RotateCw, Video } from "lucide-react";
 import { PageHeading } from "@/components/app-shell";
 import { EmptyState, PCloudBanner, PlaylistPlaceholder, StatCard } from "@/components/ui";
+import { loadPlaybackResume, type PlaybackResumeState } from "@/lib/playback-resume";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 import { formatBytes } from "@/lib/format-bytes";
 
@@ -24,6 +25,18 @@ function playerHref(item: DashboardItem) {
   return `/player?fileid=${encodeURIComponent(item.fileId)}&name=${encodeURIComponent(item.name)}`;
 }
 
+function resumeHref(resume: PlaybackResumeState) {
+  if (resume.mode === "playlist" && resume.playlistId) {
+    return `/player?playlist=${encodeURIComponent(resume.playlistId)}&resume=1`;
+  }
+  return `/player?fileid=${encodeURIComponent(resume.fileId)}&name=${encodeURIComponent(resume.fileName)}&resume=1`;
+}
+
+function formatResumeTime(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+}
+
 export default function Dashboard() {
   const connection = usePCloudConnection();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -33,6 +46,12 @@ export default function Dashboard() {
   const [playlistError, setPlaylistError] = useState("");
   const [playlistsLoading, setPlaylistsLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [resumeState, setResumeState] = useState<PlaybackResumeState | null>(null);
+
+  useEffect(() => {
+    if (connection === "connected") setResumeState(loadPlaybackResume());
+    else if (connection === "disconnected") setResumeState(null);
+  }, [connection]);
 
   useEffect(() => {
     if (connection !== "connected") {
@@ -99,7 +118,7 @@ export default function Dashboard() {
     </div></section>
     {connection==="connected"&&<section className="section"><div className="section-heading"><h2>From your pCloud</h2><Link className="text-link" href="/files?mode=videos">View all videos <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div>{loading?<div className="card empty-state" aria-busy="true">Scanning your pCloud folders for videos…</div>:error?<div className="card empty-state" role="alert">{error}</div>:<div className="quick-grid">{(data?.items??[]).filter((item)=>item.type==="video").slice(0,6).map(item=><Link className="card quick-card tv-focus" key={item.id} href={playerHref(item)}><span className="quick-icon"><Video size={19}/></span><span><strong>{item.name}</strong><small>{item.folderPath ? `${item.folderPath} · pCloud` : "Video · pCloud"}</small></span><ArrowRight size={15} style={{marginLeft:"auto",color:"#94a3b8"}}/></Link>)}{(data?.items??[]).filter((item)=>item.type==="video").length===0&&<div className="card empty-state">No supported videos found in your pCloud library.</div>}</div>}</section>}
     <div className="split section">
-      <section><div className="section-heading"><h2>Continue watching</h2><Link className="text-link" href="/player">Open player <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div><div className="card"><EmptyState kind="videos" title="Nothing playing yet" copy="Recently played videos will appear here as you watch from your pCloud library." action={<Link href="/files" className="btn btn-sm">Browse files</Link>}/></div></section>
+      <section><div className="section-heading"><h2>Continue watching</h2><Link className="text-link" href="/player">Open player <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div>{resumeState?<Link className="card quick-card tv-focus" href={resumeHref(resumeState)}><span className="quick-icon"><Play size={19} fill="currentColor"/></span><span><strong>{resumeState.fileName}</strong><small>{resumeState.playlistName?`${resumeState.playlistName} · `:""}Resume from {formatResumeTime(resumeState.positionSeconds)}</small></span><span className="btn btn-primary btn-sm" style={{marginLeft:"auto"}}>Resume</span></Link>:<div className="card"><EmptyState kind="videos" title="Nothing playing yet" copy="Recently played videos will appear here as you watch from your pCloud library." action={<Link href="/files" className="btn btn-sm">Browse files</Link>}/></div>}</section>
       <section><div className="section-heading"><h2>Your playlists</h2><Link className="text-link" href="/playlists">View all <ArrowRight size={13} style={{verticalAlign:"-2px"}}/></Link></div><PlaylistPlaceholder refreshKey={refreshKey}/></section>
     </div>
   </div>;

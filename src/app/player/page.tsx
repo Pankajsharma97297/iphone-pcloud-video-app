@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Maximize, Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { PageHeading } from "@/components/app-shell";
+import { loadPlaybackResume, savePlaybackResume } from "@/lib/playback-resume";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 
 type Entry = { id: string; fileId: string; name: string; startSeconds: number; endSeconds: number | null };
@@ -30,13 +31,25 @@ export default function PlayerPage() {
   const [volume, setVolume] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
   const continueRef = useRef(false);
+  const resumeSeekRef = useRef<{ entryId: string; positionSeconds: number } | null>(null);
+  const lastSavedAtRef = useRef(0);
+  const requestedPlaylistRef = useRef<string>("");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const fileId = params.get("fileid");
+    const shouldResume = params.get("resume") === "1";
+    const requestedPlaylist = params.get("playlist") ?? "";
+    requestedPlaylistRef.current = requestedPlaylist;
+
     if (fileId && /^\d{1,20}$/.test(fileId)) {
       const name = params.get("name")?.trim() || "pCloud Video";
-      setDirectEntry({ id: `direct-${fileId}`, fileId, name, startSeconds: 0, endSeconds: null });
+      const entryId = `direct-${fileId}`;
+      const saved = shouldResume ? loadPlaybackResume() : null;
+      if (saved && saved.mode === "direct" && saved.fileId === fileId) {
+        resumeSeekRef.current = { entryId, positionSeconds: saved.positionSeconds };
+      }
+      setDirectEntry({ id: entryId, fileId, name, startSeconds: 0, endSeconds: null });
     }
   }, []);
 
@@ -44,6 +57,27 @@ export default function PlayerPage() {
   const entries = selected?.entries ?? [];
   const active = directEntry ?? entries[entryIndex] ?? null;
   const source = active ? `/api/pcloud/stream/${encodeURIComponent(active.fileId)}` : "";
+
+  const persistPosition = useCallback(
+    (currentPosition: number, force = false) => {
+      if (!active) return;
+      const now = Date.now();
+      if (!force && now - lastSavedAtRef.current < 2000) return;
+      lastSavedAtRef.current = now;
+      savePlaybackResume({
+        mode: directEntry ? "direct" : "playlist",
+        playlistId: directEntry ? undefined : selected?.id,
+        playlistName: directEntry ? undefined : selected?.name,
+        entryId: directEntry ? undefined : active.id,
+        entryIndex: directEntry ? undefined : entryIndex,
+        fileId: active.fileId,
+        fileName: active.name,
+        positionSeconds: currentPosition,
+        updatedAt: now,
+      });
+    },
+    [active, directEntry, entryIndex, selected?.id, selected?.name],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -54,7 +88,34 @@ export default function PlayerPage() {
       if (!response.ok) throw new Error(data.error || "Could not load playlists.");
       const available = data.playlists ?? [];
       setPlaylists(available);
-      setPlaylistId((current) => current && available.some((playlist) => playlist.id === current) ? current : available[0]?.id ?? "");
+
+      const saved = loadPlaybackResume();
+      const requestedId = requestedPlaylistRef.current;
+      const preferredId = requestedId && available.some((playlist) => playlist.id === requestedId)
+        ? requestedId
+        : saved?.mode === "playlist" && saved.playlistId && available.some((playlist) => playlist.id === saved.playlistId)
+          ? saved.playlistId
+          : available[0]?.id ?? "";
+
+      setPlaylistId((current) => current && available.some((playlist) => playlist.id === current) ? current : preferredId);
+
+      const targetPlaylist = available.find((playlist) => playlist.id === preferredId);
+      if (targetPlaylist && saved?.mode === "playlist" && saved.playlistId === targetPlaylist.id && targetPlaylist.entries.length > 0) {
+        const matchedIndex = saved.entryId
+          ? targetPlaylist.entries.findIndex((entry) => entry.id === saved.entryId)
+          : -1;
+        const resolvedIndex = matchedIndex >= 0
+          ? matchedIndex
+          : Math.min(saved.entryIndex ?? 0, targetPlaylist.entries.length - 1);
+        const resolvedEntry = targetPlaylist.entries[resolvedIndex];
+        if (resolvedEntry) {
+          setEntryIndex(resolvedIndex);
+          resumeSeekRef.current = {
+            entryId: resolvedEntry.id,
+            positionSeconds: saved.positionSeconds,
+          };
+        }
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load playlists.");
     } finally {
@@ -68,12 +129,6 @@ export default function PlayerPage() {
     else if (connection === "error") { setLoading(false); setError("Could not check the pCloud connection."); }
   }, [connection, load]);
 
-  useEffect(() => {
-    setEntryIndex(0);
-    setPlaying(false);
-    continueRef.current = false;
-  }, [playlistId]);
-
   const activeId = active?.id ?? "";
   const activeStartSeconds = active?.startSeconds ?? 0;
 
@@ -81,7 +136,8 @@ export default function PlayerPage() {
     const video = videoRef.current;
     if (!video || !activeId) return;
     setError("");
-    setPosition(activeStartSeconds);
+    const resumeTarget = resumeSeekRef.current?.entryId === activeId ? resumeSeekRef.current.positionSeconds : activeStartSeconds;
+    setPosition(resumeTarget);
     setDuration(0);
     setPlaying(false);
     video.pause();
@@ -89,9 +145,19 @@ export default function PlayerPage() {
     video.load();
   }, [activeId, activeStartSeconds, source]);
 
+  function selectPlaylist(nextId: string) {
+    setDirectEntry(null);
+    resumeSeekRef.current = null;
+    continueRef.current = false;
+    setPlaying(false);
+    setEntryIndex(0);
+    setPlaylistId(nextId);
+  }
+
   function stepTo(index: number, autoplay = false) {
     if (index < 0 || index >= entries.length) return;
     setDirectEntry(null);
+    resumeSeekRef.current = null;
     continueRef.current = autoplay;
     setEntryIndex(index);
   }
@@ -114,8 +180,20 @@ export default function PlayerPage() {
   function onLoadedMetadata() {
     const video = videoRef.current;
     if (!video || !active) return;
-    setDuration(Number.isFinite(video.duration) ? video.duration : 0);
-    video.currentTime = Math.min(active.startSeconds, Number.isFinite(video.duration) ? video.duration : active.startSeconds);
+    const validDuration = Number.isFinite(video.duration) ? video.duration : 0;
+    setDuration(validDuration);
+
+    let initialTime = active.startSeconds;
+    if (resumeSeekRef.current?.entryId === active.id) {
+      const maxAllowed = active.endSeconds ?? (validDuration > 0 ? validDuration : resumeSeekRef.current.positionSeconds);
+      initialTime = Math.max(active.startSeconds, Math.min(maxAllowed, resumeSeekRef.current.positionSeconds));
+      resumeSeekRef.current = null;
+    } else if (validDuration > 0) {
+      initialTime = Math.min(active.startSeconds, validDuration);
+    }
+
+    video.currentTime = initialTime;
+    setPosition(initialTime);
     if (continueRef.current) {
       continueRef.current = false;
       void video.play().catch(() => setError("The next playlist video could not start automatically."));
@@ -139,6 +217,7 @@ export default function PlayerPage() {
     const video = videoRef.current;
     if (!video || !active) return;
     setPosition(video.currentTime);
+    persistPosition(video.currentTime);
     if (active.endSeconds !== null && video.currentTime >= active.endSeconds) {
       video.pause();
       advance();
@@ -150,7 +229,10 @@ export default function PlayerPage() {
     if (!video || !active) return;
     const min = active.startSeconds;
     const max = active.endSeconds ?? duration;
-    video.currentTime = Math.max(min, Math.min(max, value));
+    const clamped = Math.max(min, Math.min(max, value));
+    video.currentTime = clamped;
+    setPosition(clamped);
+    persistPosition(clamped, true);
   }
 
   const clipEnd = active?.endSeconds ?? duration;
@@ -158,7 +240,7 @@ export default function PlayerPage() {
 
   return <div className="content"><PageHeading eyebrow="NOW PLAYING" title="Media Player" description="Play private pCloud videos directly or from your saved playlists."/><div className="player-layout"><section>
     <div className="card player-card"><div className="video-surface" style={{display:"block",minHeight:0,aspectRatio:"16 / 9"}}>
-      <video ref={videoRef} key={active?.id??"empty"} src={source||undefined} aria-label={active?`Playing ${active.name}`:"pCloud video playback"} controls={false} playsInline preload="metadata" onLoadedMetadata={onLoadedMetadata} onTimeUpdate={onTimeUpdate} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={advance} onError={()=>setError("pCloud could not stream this video. Check whether the private file is available and encoded in a browser-supported format.")} style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}/>
+      <video ref={videoRef} key={active?.id??"empty"} src={source||undefined} aria-label={active?`Playing ${active.name}`:"pCloud video playback"} controls={false} playsInline preload="metadata" onLoadedMetadata={onLoadedMetadata} onTimeUpdate={onTimeUpdate} onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}} onEnded={advance} onError={()=>setError("pCloud could not stream this video. Check whether the private file is available and encoded in a browser-supported format.")} style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}/>
       {!active&&<div className="video-center" style={{position:"absolute",inset:0}}><div className="cloud-mark"><Play size={25}/></div><strong style={{color:"#e2e8f0",fontSize:14}}>Ready when you are</strong><span>Choose a video from My Files or select a saved playlist.</span><Link href="/files" className="btn btn-primary btn-sm tv-focus" style={{marginTop:4}}>Browse pCloud files</Link></div>}
       {error&&active&&<div role="alert" style={{position:"absolute",inset:"auto 12px 12px",padding:12,borderRadius:10,background:"#1f2937eF",color:"#fecaca",fontSize:12}}>{error}</div>}
     </div>
@@ -167,7 +249,7 @@ export default function PlayerPage() {
     <div className="notice">Private MP4 playback currently uses a server-side pCloud link request and a byte-range relay; the access token and temporary pCloud URL stay on the server. pCloud’s published streaming-method restriction still needs vendor confirmation before production use.</div>
   </section><aside className="card queue"><div className="queue-head"><h2>Up next</h2><small>{entries.length} entries</small></div>
     {error&&<div className="notice" role="alert" style={{margin:12}}>{error}</div>}
-    <label style={{display:"block",padding:"13px 14px 5px",fontSize:10,color:"#64748b"}}>Playlist</label><select className="playlist-name-input" aria-label="Choose playlist" style={{margin:"0 14px 12px",width:"calc(100% - 28px)"}} value={directEntry?"":playlistId} onChange={(event)=>{setDirectEntry(null);setPlaylistId(event.target.value)}} disabled={loading||playlists.length===0}><option value="">{loading?"Loading…":"Choose a playlist"}</option>{playlists.map((playlist)=><option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}</select>
+    <label style={{display:"block",padding:"13px 14px 5px",fontSize:10,color:"#64748b"}}>Playlist</label><select className="playlist-name-input" aria-label="Choose playlist" style={{margin:"0 14px 12px",width:"calc(100% - 28px)"}} value={directEntry?"":playlistId} onChange={(event)=>selectPlaylist(event.target.value)} disabled={loading||playlists.length===0}><option value="">{loading?"Loading…":"Choose a playlist"}</option>{playlists.map((playlist)=><option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}</select>
     {loading?<div className="queue-empty">Loading saved playlists…</div>:connection!=="connected"?<div className="queue-empty">Connect pCloud to load playlists.</div>:error&&!selected?<div className="queue-empty">{error}</div>:!selected||entries.length===0?<div className="queue-empty">This playlist has no entries yet.<br/><Link className="text-link" href="/files">Add videos from My Files</Link></div>:<div className="queue-entries">{entries.map((entry,index)=><button key={entry.id} className={`queue-entry tv-focus ${!directEntry&&index===entryIndex?"active":""}`} onClick={()=>stepTo(index,false)}><span className="queue-entry-number">{index+1}</span><span className="queue-entry-title">{entry.name}<small>{time(entry.startSeconds)} – {time(entry.endSeconds)}</small></span>{!directEntry&&index===entryIndex&&<Play size={14} fill="currentColor"/>}</button>)}</div>}
     <div style={{padding:"0 14px 14px"}}><Link href="/playlists" className="btn tv-focus" style={{width:"100%"}}>Manage playlists</Link></div>
   </aside></div></div>;
