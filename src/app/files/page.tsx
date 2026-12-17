@@ -29,6 +29,8 @@ type PlaylistEntry = { id: string; fileId: string; name: string; contentType?: s
 type Playlist = { id: string; name: string; entries: PlaylistEntry[]; created_at: string; updated_at: string };
 type PlaylistResponse = { playlists?: Playlist[]; playlist?: Playlist; error?: string };
 
+const PAGE_SIZE = 100;
+
 function readableDate(value?: string) {
   if (!value) return "—";
   const date = new Date(value);
@@ -57,6 +59,7 @@ export default function FilesPage() {
   const [folderName, setFolderName] = useState("All files");
   const [truncated, setTruncated] = useState(false);
   const [filter, setFilter] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -88,6 +91,7 @@ export default function FilesPage() {
     setLoading(true);
     setError("");
     setTruncated(false);
+    setVisibleLimit(PAGE_SIZE);
     try {
       const response = await fetch(`/api/files?folderid=${encodeURIComponent(id)}`, { cache: "no-store" });
       const data = await response.json() as FolderResponse;
@@ -106,6 +110,7 @@ export default function FilesPage() {
   const loadAllVideos = useCallback(async () => {
     setLoading(true);
     setError("");
+    setVisibleLimit(PAGE_SIZE);
     try {
       const response = await fetch("/api/videos", { cache: "no-store" });
       const data = await response.json() as AllVideosResponse;
@@ -141,6 +146,8 @@ export default function FilesPage() {
     item.name.toLowerCase().includes(query) ||
     (item.folderPath?.toLowerCase().includes(query) ?? false),
   );
+  const displayedItems = visibleItems.slice(0, visibleLimit);
+  const remainingCount = Math.max(0, visibleItems.length - displayedItems.length);
   const openFolder = (item: ListedItem) => {
     if (!item.folderId) return;
     setMode("folders");
@@ -269,7 +276,7 @@ export default function FilesPage() {
         <button role="tab" aria-selected={mode==="folders"} className={`tab tv-focus ${mode==="folders"?"active":""}`} onClick={()=>setMode("folders")}><FolderOpen size={14} style={{verticalAlign:"-2px",marginRight:5}}/>Browse folders</button>
         <button role="tab" aria-selected={mode==="all"} className={`tab tv-focus ${mode==="all"?"active":""}`} onClick={()=>setMode("all")}><Video size={14} style={{verticalAlign:"-2px",marginRight:5}}/>All videos</button>
       </div>
-      <label className="search"><Search size={16}/><input aria-label="Filter files" placeholder={mode==="all"?"Filter all videos...":"Filter this folder..."} value={filter} onChange={(event) => setFilter(event.target.value)}/>{filter&&<button className="icon-btn" aria-label="Clear filter" onClick={()=>setFilter("")}>×</button>}</label>
+      <label className="search"><Search size={16}/><input aria-label="Filter files" placeholder={mode==="all"?"Filter all videos...":"Filter this folder..."} value={filter} onChange={(event) => {setFilter(event.target.value);setVisibleLimit(PAGE_SIZE)}}/>{filter&&<button className="icon-btn" aria-label="Clear filter" onClick={()=>{setFilter("");setVisibleLimit(PAGE_SIZE)}}>×</button>}</label>
       <div className="tabs" aria-label="View mode"><button className={`tab tv-focus ${view==="grid"?"active":""}`} onClick={()=>setView("grid")} aria-label="Grid view"><Grid2X2 size={15}/></button><button className={`tab tv-focus ${view==="list"?"active":""}`} onClick={()=>setView("list")} aria-label="List view"><List size={15}/></button></div>
     </div>
     {mode === "folders" ? (
@@ -287,8 +294,9 @@ export default function FilesPage() {
     :connection==="disconnected"?<div className="card"><EmptyState kind="files" title="Connect pCloud to see your files" copy="Sign in to load real folders and videos from your pCloud account." action={<a className="btn btn-primary btn-sm tv-focus" href="/api/auth/pcloud">Connect pCloud</a>}/></div>
     :loading||connection==="checking"?<div className="card" aria-label="Loading files" aria-busy="true"><div className="empty-state"><div className="empty-icon"><FolderOpen size={22}/></div><strong>{mode==="all"?"Scanning your pCloud library…":"Loading your pCloud files…"}</strong><p>{mode==="all"?"Finding videos across your folders and subfolders.":"Fetching folders and videos from your account."}</p></div></div>
     :visibleItems.length===0?<div className="card"><EmptyState kind="files" title={emptyTitle} copy={emptyCopy}/></div>
-    :view==="grid"?<div className="file-grid">{visibleItems.map(item=>{const compatNote=formatCompatibilityBadge(item);return item.type==="folder"?<button key={item.id} className="card file-card tv-focus folder-card" onClick={()=>openFolder(item)}><div className="thumbnail folder-thumbnail"><Folder size={42} fill="#4d8df0" strokeWidth={1.5}/></div><div className="file-info"><FolderOpen size={17} className="folder-icon"/><span style={{minWidth:0}}><strong title={item.name}>{item.name}</strong><small>Folder · {readableDate(item.modified)}</small></span></div></button>:<div key={item.id} className="card file-card"><Link href={playerHref(item)} className="thumbnail video-thumbnail tv-focus" aria-label={`Play ${item.name}`}><FileVideo size={33}/><span className="play-badge"><Play size={17} fill="currentColor"/></span>{item.duration&&<span className="duration">{item.duration}</span>}</Link><div className="file-info"><FileVideo size={17} className="folder-icon"/><span style={{minWidth:0,flex:1}}><Link href={playerHref(item)} className="tv-focus" style={{display:"block"}}><strong title={item.name}>{item.name}</strong></Link><small title={item.folderPath}>{item.folderPath ? `${item.folderPath} · ` : ""}{formatBytes(item.size)} · {readableDate(item.modified)}</small>{compatNote&&<small style={{color:"#b45309",fontWeight:600}}>{compatNote}</small>}</span><button className="btn btn-sm tv-focus" title="Add to playlist" aria-label={`Add ${item.name} to a playlist`} onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></div></div>})}</div>
-    :<div className="card"><div className="list-head"><span>Name</span><span>{mode==="all"?"Folder":"Type"}</span><span>Modified</span><span>Size</span></div>{visibleItems.map(item=>{const compatNote=formatCompatibilityBadge(item);return <div className="list-row" key={item.id}><span className="list-title">{item.type==="folder"?<Folder size={17} className="folder-icon"/>:<FileVideo size={17} className="folder-icon"/>}{item.type==="folder"?<button className="text-link" onClick={()=>openFolder(item)}>{item.name}</button>:<><Link href={playerHref(item)} className="text-link tv-focus" style={{minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`Play ${item.name}`}>{item.name}</Link>{compatNote&&<span title={compatNote} style={{fontSize:10,color:"#b45309",background:"#fff7ed",border:"1px solid #fed7aa",borderRadius:6,padding:"2px 6px",flexShrink:0}}>{assessVideoPlayback(item.name,item.contentType).label}</span>}<button className="text-link tv-focus" aria-label={`Add ${item.name} to a playlist`} title="Add to playlist" onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></>}</span><span title={item.folderPath}>{item.type==="folder"?"Folder":mode==="all"?(item.folderPath||"Root"):"Video"}</span><span>{readableDate(item.modified)}</span><span>{item.type==="folder"?"—":formatBytes(item.size)}</span></div>})}</div>}
+    :view==="grid"?<div className="file-grid">{displayedItems.map(item=>{const compatNote=formatCompatibilityBadge(item);return item.type==="folder"?<button key={item.id} className="card file-card tv-focus folder-card" onClick={()=>openFolder(item)}><div className="thumbnail folder-thumbnail"><Folder size={42} fill="#4d8df0" strokeWidth={1.5}/></div><div className="file-info"><FolderOpen size={17} className="folder-icon"/><span style={{minWidth:0}}><strong title={item.name}>{item.name}</strong><small>Folder · {readableDate(item.modified)}</small></span></div></button>:<div key={item.id} className="card file-card"><Link href={playerHref(item)} className="thumbnail video-thumbnail tv-focus" aria-label={`Play ${item.name}`}><FileVideo size={33}/><span className="play-badge"><Play size={17} fill="currentColor"/></span>{item.duration&&<span className="duration">{item.duration}</span>}</Link><div className="file-info"><FileVideo size={17} className="folder-icon"/><span style={{minWidth:0,flex:1}}><Link href={playerHref(item)} className="tv-focus" style={{display:"block"}}><strong title={item.name}>{item.name}</strong></Link><small title={item.folderPath}>{item.folderPath ? `${item.folderPath} · ` : ""}{formatBytes(item.size)} · {readableDate(item.modified)}</small>{compatNote&&<small style={{color:"#b45309",fontWeight:600}}>{compatNote}</small>}</span><button className="btn btn-sm tv-focus" title="Add to playlist" aria-label={`Add ${item.name} to a playlist`} onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></div></div>})}</div>
+    :<div className="card"><div className="list-head"><span>Name</span><span>{mode==="all"?"Folder":"Type"}</span><span>Modified</span><span>Size</span></div>{displayedItems.map(item=>{const compatNote=formatCompatibilityBadge(item);return <div className="list-row" key={item.id}><span className="list-title">{item.type==="folder"?<Folder size={17} className="folder-icon"/>:<FileVideo size={17} className="folder-icon"/>}{item.type==="folder"?<button className="text-link" onClick={()=>openFolder(item)}>{item.name}</button>:<><Link href={playerHref(item)} className="text-link tv-focus" style={{minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={`Play ${item.name}`}>{item.name}</Link>{compatNote&&<span title={compatNote} style={{fontSize:10,color:"#b45309",background:"#fff7ed",border:"1px solid #fed7aa",borderRadius:6,padding:"2px 6px",flexShrink:0}}>{assessVideoPlayback(item.name,item.contentType).label}</span>}<button className="text-link tv-focus" aria-label={`Add ${item.name} to a playlist`} title="Add to playlist" onClick={()=>void openPlaylistDialog(item)}><ListPlus size={15}/></button></>}</span><span title={item.folderPath}>{item.type==="folder"?"Folder":mode==="all"?(item.folderPath||"Root"):"Video"}</span><span>{readableDate(item.modified)}</span><span>{item.type==="folder"?"—":formatBytes(item.size)}</span></div>})}</div>}
+    {remainingCount>0&&<div className="section" style={{display:"flex",justifyContent:"center"}}><button type="button" className="btn tv-focus" onClick={()=>setVisibleLimit((current)=>current+PAGE_SIZE)}>Show more ({remainingCount} remaining)</button></div>}
     <div className="section" style={{display:"flex",gap:8,alignItems:"center",color:"#64748b",fontSize:11}}><FileVideo size={15}/> Showing supported videos only; switch to All videos to list every video across your folders.</div>
     {pendingFile&&<div className="modal-backdrop" onMouseDown={(event)=>{if(event.target===event.currentTarget)closePlaylistDialog()}}><section className="card playlist-modal" role="dialog" aria-modal="true" aria-labelledby="file-playlist-title">
       <button className="icon-btn modal-close tv-focus" aria-label="Close dialog" onClick={closePlaylistDialog}><X size={18}/></button>

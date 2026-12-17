@@ -123,3 +123,37 @@ test("My Files page keeps root folders visible, exposes All videos mode without 
   assert.match(filesSource, /\/player\?fileid=/);
   assert.match(filesSource, /All videos/);
 });
+
+test("library scan caches per user and supports forceRefresh", async () => {
+  const { scanPCloudLibrary, clearLibraryScanCache } = require("../src/lib/pcloud-library.ts");
+  clearLibraryScanCache();
+
+  let listFolderCalls = 0;
+  const previousCall = pcloudApi.callPCloudApi;
+  pcloudApi.callPCloudApi = async (_session, _method, params) => {
+    listFolderCalls += 1;
+    if (params.folderid === "0") {
+      return {
+        result: 0,
+        metadata: {
+          name: "/",
+          contents: [{ id: "f10", name: "root.mp4", fileid: 10, contenttype: "video/mp4" }],
+        },
+      };
+    }
+    return { result: 0, metadata: { contents: [] } };
+  };
+
+  try {
+    const session = { token: "cache-test-token", apiHost: "https://api.pcloud.com", locationId: "1" };
+    await scanPCloudLibrary(session, { maxFolders: 50 });
+    await scanPCloudLibrary(session, { maxFolders: 50 });
+    assert.equal(listFolderCalls, 1);
+
+    await scanPCloudLibrary(session, { maxFolders: 50, forceRefresh: true });
+    assert.equal(listFolderCalls, 2);
+  } finally {
+    clearLibraryScanCache();
+    pcloudApi.callPCloudApi = previousCall;
+  }
+});

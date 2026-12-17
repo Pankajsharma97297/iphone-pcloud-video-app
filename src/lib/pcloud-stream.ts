@@ -2,10 +2,15 @@ import { createHash } from "node:crypto";
 import { callPCloudApi, isPCloudVideo, PCloudApiError, PCloudMetadata } from "@/lib/pcloud-api";
 import type { PCloudSession } from "@/lib/pcloud-session";
 
-export const MAX_RELAY_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB keeps Vercel/serverless relays well under execution limits.
+const DEFAULT_RELAY_CHUNK_BYTES = 6 * 1024 * 1024; // 6 MiB reduces round-trips on large videos while finishing inside serverless limits.
+const envChunkBytes = Number(process.env.STREAM_CHUNK_BYTES);
+export const MAX_RELAY_CHUNK_BYTES =
+  Number.isFinite(envChunkBytes) && envChunkBytes >= 1024 * 1024 && envChunkBytes <= 16 * 1024 * 1024
+    ? Math.floor(envChunkBytes)
+    : DEFAULT_RELAY_CHUNK_BYTES;
 export const LINK_CACHE_TTL_MS = 5 * 60 * 1000;
 const LINK_EXPIRY_SAFETY_MS = 30 * 1000;
-const MAX_CACHE_ENTRIES = 200;
+const MAX_CACHE_ENTRIES = 500;
 
 const GENERIC_MIME_TYPES = new Set(["application/octet-stream", "binary/octet-stream"]);
 

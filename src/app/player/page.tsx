@@ -196,6 +196,7 @@ export default function PlayerPage() {
   const activeId = active?.id ?? "";
   const activeFileId = active?.fileId ?? "";
   const activeName = active?.name ?? "";
+  const activeContentType = active?.contentType;
   const activeStartSeconds = active?.startSeconds ?? 0;
 
   useEffect(() => {
@@ -227,23 +228,29 @@ export default function PlayerPage() {
 
       let resolvedMode: "relay" | "hls" = "relay";
       let resolvedUrl = `/api/pcloud/stream/${encodeURIComponent(activeFileId)}`;
+      const localCheck = assessVideoPlayback(activeName, activeContentType, {
+        isIOS: isIOSDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints),
+      });
 
-      try {
-        const res = await fetch(
-          `/api/pcloud/playback-source/${encodeURIComponent(activeFileId)}?name=${encodeURIComponent(activeName)}`,
-          { cache: "no-store", signal: controller.signal },
-        );
-        if (res.ok) {
-          const data = await res.json() as PlaybackSourceResponse;
-          if (data.mode === "hls" && data.hlsUrl) {
-            resolvedMode = "hls";
-            resolvedUrl = data.hlsUrl;
-          } else if (data.streamUrl) {
-            resolvedUrl = data.streamUrl;
+      // Standard MP4/MOV/M4V attach immediately with zero extra API round-trip.
+      if (localCheck.status !== "supported") {
+        try {
+          const res = await fetch(
+            `/api/pcloud/playback-source/${encodeURIComponent(activeFileId)}?name=${encodeURIComponent(activeName)}`,
+            { cache: "no-store", signal: controller.signal },
+          );
+          if (res.ok) {
+            const data = await res.json() as PlaybackSourceResponse;
+            if (data.mode === "hls" && data.hlsUrl) {
+              resolvedMode = "hls";
+              resolvedUrl = data.hlsUrl;
+            } else if (data.streamUrl) {
+              resolvedUrl = data.streamUrl;
+            }
           }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
         }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
       }
 
       if (controller.signal.aborted || !videoRef.current) return;
@@ -277,7 +284,7 @@ export default function PlayerPage() {
       }
 
       video.src = resolvedUrl;
-      if (compatibility.status !== "supported") {
+      if (localCheck.status !== "supported") {
         void fetchExternalLinks(activeFileId, controller.signal);
       }
     }
@@ -291,7 +298,7 @@ export default function PlayerPage() {
         hlsRef.current = null;
       }
     };
-  }, [activeFileId, activeId, activeName, activeStartSeconds, compatibility.status, fetchExternalLinks, reloadNonce]);
+  }, [activeContentType, activeFileId, activeId, activeName, activeStartSeconds, fetchExternalLinks, reloadNonce]);
 
   function selectPlaylist(nextId: string) {
     setDirectEntry(null);
@@ -428,6 +435,7 @@ export default function PlayerPage() {
   function onTimeUpdate() {
     const video = videoRef.current;
     if (!video || !active) return;
+    if (video.readyState >= 3) setBuffering(false);
     setPosition(video.currentTime);
     persistPosition(video.currentTime);
     if (active.endSeconds !== null && video.currentTime >= active.endSeconds) {
@@ -459,13 +467,15 @@ export default function PlayerPage() {
         aria-label={active?`Playing ${active.name}`:"pCloud video playback"}
         controls={false}
         playsInline
-        preload="metadata"
+        x-webkit-airplay="allow"
+        preload={active ? "auto" : "metadata"}
         onLoadStart={()=>{if(active)setBuffering(true)}}
         onLoadedMetadata={onLoadedMetadata}
         onCanPlay={()=>setBuffering(false)}
+        onCanPlayThrough={()=>setBuffering(false)}
         onWaiting={()=>setBuffering(true)}
         onPlaying={()=>{setBuffering(false);setPlaying(true)}}
-        onStalled={()=>setBuffering(true)}
+        onStalled={()=>{if(videoRef.current&&videoRef.current.readyState<3)setBuffering(true)}}
         onTimeUpdate={onTimeUpdate}
         onPlay={()=>setPlaying(true)}
         onPause={()=>{setPlaying(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}}

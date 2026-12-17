@@ -24,8 +24,9 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const forceRefresh = request.nextUrl?.searchParams.get("refresh") === "1";
     const [library, userInfo] = await Promise.all([
-      scanPCloudLibrary(session, { maxFolders: 300, concurrency: 8, maxDurationMs: 12000 }),
+      scanPCloudLibrary(session, { maxFolders: 300, concurrency: 12, maxDurationMs: 7500, forceRefresh }),
       callPCloudApi<UserInfoResponse>(session, "userinfo"),
     ]);
 
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
       {
         folderCount: library.folderCount,
         videoCount: library.videos.length,
-        items: library.videos,
+        items: library.videos.slice(0, 12),
         truncated: library.truncated,
         usedBytes: toBytes(userInfo.usedquota),
         quotaBytes: toBytes(userInfo.quota),

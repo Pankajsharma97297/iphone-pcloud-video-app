@@ -13,10 +13,12 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const forceRefresh = request.nextUrl?.searchParams.get("refresh") === "1";
     const scan = await scanPCloudLibrary(session, {
       maxFolders: 500,
-      concurrency: 8,
-      maxDurationMs: 14000,
+      concurrency: 12,
+      maxDurationMs: 7500,
+      forceRefresh,
     });
     const items = [...scan.videos].sort((a, b) => a.name.localeCompare(b.name));
     return NextResponse.json(

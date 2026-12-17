@@ -9,7 +9,7 @@ import { loadPlaybackResume, type PlaybackResumeState } from "@/lib/playback-res
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 import { formatBytes } from "@/lib/format-bytes";
 
-type DashboardItem = { id: string; name: string; type: "video"; fileId?: string; size?: number; folderPath?: string };
+type DashboardItem = { id: string; name: string; type: "video"; fileId?: string; size?: number; contentType?: string; folderPath?: string };
 type DashboardData = {
   folderCount: number;
   videoCount: number;
@@ -22,7 +22,8 @@ type DashboardData = {
 
 function playerHref(item: DashboardItem) {
   if (!item.fileId) return "/files";
-  return `/player?fileid=${encodeURIComponent(item.fileId)}&name=${encodeURIComponent(item.name)}`;
+  const typeQuery = item.contentType ? `&type=${encodeURIComponent(item.contentType)}` : "";
+  return `/player?fileid=${encodeURIComponent(item.fileId)}&name=${encodeURIComponent(item.name)}${typeQuery}`;
 }
 
 function resumeHref(resume: PlaybackResumeState) {
@@ -61,7 +62,7 @@ export default function Dashboard() {
     }
     let active = true;
     setLoading(true);
-    fetch("/api/dashboard", { cache: "no-store" })
+    fetch(refreshKey > 0 ? "/api/dashboard?refresh=1" : "/api/dashboard", { cache: "no-store" })
       .then(async (response) => {
         const result = await response.json() as DashboardData;
         if (!response.ok) throw new Error(result.error || `Could not load dashboard (${response.status}).`);
