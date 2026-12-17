@@ -1,15 +1,31 @@
 "use client";
 
+import Hls from "hls.js";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Maximize, Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Copy, ExternalLink, Maximize, Pause, Play, RotateCw, SkipBack, SkipForward, Volume2 } from "lucide-react";
 import { PageHeading } from "@/components/app-shell";
 import { loadPlaybackResume, savePlaybackResume } from "@/lib/playback-resume";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
+import { assessVideoPlayback, describeVideoPlaybackError, isIOSDevice } from "@/lib/video-compatibility";
 
-type Entry = { id: string; fileId: string; name: string; startSeconds: number; endSeconds: number | null };
+type Entry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
 type Playlist = { id: string; name: string; entries: Entry[] };
 type ApiResult = { playlists?: Playlist[]; error?: string };
+type PlaybackSourceResponse = {
+  mode?: "hls" | "relay";
+  hlsUrl?: string;
+  streamUrl?: string;
+  transcoderConfigured?: boolean;
+  error?: string;
+};
+type ExternalLinks = {
+  fileId: string;
+  streamUrl: string;
+  vlcIosUrl: string;
+  vlcUrl: string;
+  infuseUrl: string;
+};
 
 function time(seconds: number | null) {
   if (seconds === null) return "End";
@@ -25,17 +41,29 @@ export default function PlayerPage() {
   const [directEntry, setDirectEntry] = useState<Entry | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [buffering, setBuffering] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [playbackMode, setPlaybackMode] = useState<"relay" | "hls">("relay");
+  const [externalLinks, setExternalLinks] = useState<ExternalLinks | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [clientPlatform, setClientPlatform] = useState<{ isIOS: boolean; ready: boolean }>({ isIOS: false, ready: false });
   const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const continueRef = useRef(false);
   const resumeSeekRef = useRef<{ entryId: string; positionSeconds: number } | null>(null);
   const lastSavedAtRef = useRef(0);
   const requestedPlaylistRef = useRef<string>("");
 
   useEffect(() => {
+    setClientPlatform({
+      isIOS: isIOSDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints),
+      ready: true,
+    });
+
     const params = new URLSearchParams(window.location.search);
     const fileId = params.get("fileid");
     const shouldResume = params.get("resume") === "1";
@@ -44,19 +72,30 @@ export default function PlayerPage() {
 
     if (fileId && /^\d{1,20}$/.test(fileId)) {
       const name = params.get("name")?.trim() || "pCloud Video";
+      const contentType = params.get("type")?.trim() || undefined;
       const entryId = `direct-${fileId}`;
       const saved = shouldResume ? loadPlaybackResume() : null;
       if (saved && saved.mode === "direct" && saved.fileId === fileId) {
         resumeSeekRef.current = { entryId, positionSeconds: saved.positionSeconds };
       }
-      setDirectEntry({ id: entryId, fileId, name, startSeconds: 0, endSeconds: null });
+      setDirectEntry({ id: entryId, fileId, name, contentType, startSeconds: 0, endSeconds: null });
     }
   }, []);
 
   const selected = playlists.find((playlist) => playlist.id === playlistId) ?? null;
   const entries = selected?.entries ?? [];
   const active = directEntry ?? entries[entryIndex] ?? null;
-  const source = active ? `/api/pcloud/stream/${encodeURIComponent(active.fileId)}` : "";
+  const fallbackStreamUrl = active ? `/api/pcloud/stream/${encodeURIComponent(active.fileId)}` : "";
+
+  const compatibility = useMemo(() => {
+    const canPlayType = clientPlatform.ready && typeof document !== "undefined"
+      ? (mime: string) => document.createElement("video").canPlayType(mime)
+      : undefined;
+    return assessVideoPlayback(active?.name, active?.contentType, {
+      isIOS: clientPlatform.isIOS,
+      canPlayType,
+    });
+  }, [active?.contentType, active?.name, clientPlatform.isIOS, clientPlatform.ready]);
 
   const persistPosition = useCallback(
     (currentPosition: number, force = false) => {
@@ -78,6 +117,31 @@ export default function PlayerPage() {
     },
     [active, directEntry, entryIndex, selected?.id, selected?.name],
   );
+
+  const fetchExternalLinks = useCallback(async (fileId: string, signal?: AbortSignal) => {
+    try {
+      const response = await fetch("/api/pcloud/stream-grant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId }),
+        cache: "no-store",
+        signal,
+      });
+      if (!response.ok) return;
+      const data = await response.json() as Partial<ExternalLinks>;
+      if (data.streamUrl && data.vlcIosUrl && data.vlcUrl && data.infuseUrl) {
+        setExternalLinks({
+          fileId,
+          streamUrl: data.streamUrl,
+          vlcIosUrl: data.vlcIosUrl,
+          vlcUrl: data.vlcUrl,
+          infuseUrl: data.infuseUrl,
+        });
+      }
+    } catch {
+      // Ignore abort or grant-fetch failures.
+    }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -130,20 +194,104 @@ export default function PlayerPage() {
   }, [connection, load]);
 
   const activeId = active?.id ?? "";
+  const activeFileId = active?.fileId ?? "";
+  const activeName = active?.name ?? "";
   const activeStartSeconds = active?.startSeconds ?? 0;
 
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !activeId) return;
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    if (!activeId || !activeFileId) {
+      setBuffering(false);
+      setExternalLinks(null);
+      return;
+    }
+
+    const controller = new AbortController();
     setError("");
+    setCopiedLink(false);
+    setExternalLinks(null);
+    setPlaybackMode("relay");
     const resumeTarget = resumeSeekRef.current?.entryId === activeId ? resumeSeekRef.current.positionSeconds : activeStartSeconds;
     setPosition(resumeTarget);
     setDuration(0);
     setPlaying(false);
-    video.pause();
-    video.src = source;
-    video.load();
-  }, [activeId, activeStartSeconds, source]);
+    setBuffering(true);
+
+    async function resolveAndAttach() {
+      const video = videoRef.current;
+      if (!video) return;
+
+      let resolvedMode: "relay" | "hls" = "relay";
+      let resolvedUrl = `/api/pcloud/stream/${encodeURIComponent(activeFileId)}`;
+
+      try {
+        const res = await fetch(
+          `/api/pcloud/playback-source/${encodeURIComponent(activeFileId)}?name=${encodeURIComponent(activeName)}`,
+          { cache: "no-store", signal: controller.signal },
+        );
+        if (res.ok) {
+          const data = await res.json() as PlaybackSourceResponse;
+          if (data.mode === "hls" && data.hlsUrl) {
+            resolvedMode = "hls";
+            resolvedUrl = data.hlsUrl;
+          } else if (data.streamUrl) {
+            resolvedUrl = data.streamUrl;
+          }
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      }
+
+      if (controller.signal.aborted || !videoRef.current) return;
+      setPlaybackMode(resolvedMode);
+
+      if (resolvedMode === "hls") {
+        // iPhone / iOS Safari plays HLS .m3u8 natively inside <video>; Android & Windows use hls.js.
+        if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = resolvedUrl;
+          return;
+        }
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            backBufferLength: 60,
+          });
+          hlsRef.current = hls;
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (data.fatal) {
+              setBuffering(false);
+              setPlaying(false);
+              setError("HLS transcoding stream failed. Tap Retry or open in VLC.");
+              void fetchExternalLinks(activeFileId, controller.signal);
+            }
+          });
+          hls.loadSource(resolvedUrl);
+          hls.attachMedia(video);
+          return;
+        }
+      }
+
+      video.src = resolvedUrl;
+      if (compatibility.status !== "supported") {
+        void fetchExternalLinks(activeFileId, controller.signal);
+      }
+    }
+
+    void resolveAndAttach();
+
+    return () => {
+      controller.abort();
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, [activeFileId, activeId, activeName, activeStartSeconds, compatibility.status, fetchExternalLinks, reloadNonce]);
 
   function selectPlaylist(nextId: string) {
     setDirectEntry(null);
@@ -170,10 +318,44 @@ export default function PlayerPage() {
         await video.play();
         setError("");
       } catch {
-        setError("This video could not start. Check the pCloud session and the file’s browser-compatible format.");
+        setError(describeVideoPlaybackError({ errorCode: video.error?.code, compatibility }));
+        void fetchExternalLinks(active.fileId);
       }
     } else {
       video.pause();
+    }
+  }
+
+  function retryStream() {
+    if (!active) return;
+    if (position > active.startSeconds) {
+      resumeSeekRef.current = { entryId: active.id, positionSeconds: position };
+    }
+    setError("");
+    setBuffering(true);
+    setReloadNonce((n) => n + 1);
+  }
+
+  function openFullscreen() {
+    const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    if (!video) return;
+    if (typeof video.requestFullscreen === "function") {
+      void video.requestFullscreen().catch(() => {
+        video.webkitEnterFullscreen?.();
+      });
+    } else {
+      video.webkitEnterFullscreen?.();
+    }
+  }
+
+  async function copyExternalStreamUrl() {
+    if (!externalLinks?.streamUrl) return;
+    try {
+      await navigator.clipboard.writeText(externalLinks.streamUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
     }
   }
 
@@ -192,12 +374,42 @@ export default function PlayerPage() {
       initialTime = Math.min(active.startSeconds, validDuration);
     }
 
-    video.currentTime = initialTime;
+    if (initialTime > 0) {
+      video.currentTime = initialTime;
+    }
     setPosition(initialTime);
+    setBuffering(false);
     if (continueRef.current) {
       continueRef.current = false;
       void video.play().catch(() => setError("The next playlist video could not start automatically."));
     }
+  }
+
+  async function handleVideoError() {
+    const video = videoRef.current;
+    const errorCode = video?.error?.code;
+    setPlaying(false);
+    setBuffering(false);
+
+    if (active) {
+      void fetchExternalLinks(active.fileId);
+    }
+
+    let serverMessage: string | null = null;
+    if (fallbackStreamUrl && playbackMode === "relay" && (!errorCode || errorCode === 2 || errorCode === 4)) {
+      try {
+        const probe = await fetch(fallbackStreamUrl, { method: "HEAD", cache: "no-store" });
+        if (!probe.ok) {
+          const detail = await fetch(fallbackStreamUrl, { headers: { Range: "bytes=0-0" }, cache: "no-store" });
+          const body = await detail.json().catch(() => null) as { error?: string } | null;
+          if (body?.error) serverMessage = body.error;
+        }
+      } catch {
+        // Ignore diagnostic probe errors and fall back to browser error description.
+      }
+    }
+
+    setError(describeVideoPlaybackError({ errorCode, compatibility, serverMessage }));
   }
 
   function advance() {
@@ -237,16 +449,39 @@ export default function PlayerPage() {
 
   const clipEnd = active?.endSeconds ?? duration;
   const progressMax = Math.max(active?.startSeconds ?? 0, clipEnd);
+  const showExternalActions = Boolean(active && externalLinks && (error || (playbackMode !== "hls" && compatibility.status !== "supported")));
 
   return <div className="content"><PageHeading eyebrow="NOW PLAYING" title="Media Player" description="Play private pCloud videos directly or from your saved playlists."/><div className="player-layout"><section>
     <div className="card player-card"><div className="video-surface" style={{display:"block",minHeight:0,aspectRatio:"16 / 9"}}>
-      <video ref={videoRef} key={active?.id??"empty"} src={source||undefined} aria-label={active?`Playing ${active.name}`:"pCloud video playback"} controls={false} playsInline preload="metadata" onLoadedMetadata={onLoadedMetadata} onTimeUpdate={onTimeUpdate} onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}} onEnded={advance} onError={()=>setError("pCloud could not stream this video. Check whether the private file is available and encoded in a browser-supported format.")} style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}/>
+      <video
+        ref={videoRef}
+        key={active ? `${active.id}-${reloadNonce}` : "empty"}
+        aria-label={active?`Playing ${active.name}`:"pCloud video playback"}
+        controls={false}
+        playsInline
+        preload="metadata"
+        onLoadStart={()=>{if(active)setBuffering(true)}}
+        onLoadedMetadata={onLoadedMetadata}
+        onCanPlay={()=>setBuffering(false)}
+        onWaiting={()=>setBuffering(true)}
+        onPlaying={()=>{setBuffering(false);setPlaying(true)}}
+        onStalled={()=>setBuffering(true)}
+        onTimeUpdate={onTimeUpdate}
+        onPlay={()=>setPlaying(true)}
+        onPause={()=>{setPlaying(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}}
+        onEnded={advance}
+        onError={()=>void handleVideoError()}
+        style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}
+      />
       {!active&&<div className="video-center" style={{position:"absolute",inset:0}}><div className="cloud-mark"><Play size={25}/></div><strong style={{color:"#e2e8f0",fontSize:14}}>Ready when you are</strong><span>Choose a video from My Files or select a saved playlist.</span><Link href="/files" className="btn btn-primary btn-sm tv-focus" style={{marginTop:4}}>Browse pCloud files</Link></div>}
-      {error&&active&&<div role="alert" style={{position:"absolute",inset:"auto 12px 12px",padding:12,borderRadius:10,background:"#1f2937eF",color:"#fecaca",fontSize:12}}>{error}</div>}
+      {active&&buffering&&!error&&<div aria-live="polite" style={{position:"absolute",inset:"auto auto 12px 12px",padding:"6px 10px",borderRadius:8,background:"#0f172ad9",color:"#cbd5e1",fontSize:11,border:"1px solid #334155"}}>{playbackMode==="hls"?"Preparing HLS stream…":"Buffering video…"}</div>}
+      {error&&active&&<div role="alert" style={{position:"absolute",inset:"auto 12px 12px",padding:12,borderRadius:10,background:"#1f2937f2",color:"#fecaca",fontSize:12,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}><span style={{flex:"1 1 200px"}}>{error}</span><div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{externalLinks&&<a href={clientPlatform.isIOS?externalLinks.vlcIosUrl:externalLinks.vlcUrl} className="btn btn-sm tv-focus" style={{background:"#1769ff",borderColor:"#1769ff",color:"#fff"}}><ExternalLink size={13}/>Open in VLC</a>}<button type="button" className="btn btn-sm tv-focus" onClick={retryStream} style={{background:"#334155",borderColor:"#475569",color:"#f8fafc"}}><RotateCw size={13}/>Retry</button></div></div>}
     </div>
-      <div className="controls"><input className="timeline" type="range" aria-label="Playback position" min={active?.startSeconds??0} max={progressMax||1} step="0.1" value={Math.min(position,progressMax||0)} onChange={(event)=>seek(Number(event.target.value))} disabled={!active||duration===0} style={{width:"100%",accentColor:"#1769ff"}}/><div className="controls-row"><div className="control-group"><button className="control tv-focus" aria-label="Previous entry" onClick={()=>stepTo(entryIndex-1,playing)} disabled={!active||Boolean(directEntry)||entryIndex===0}><SkipBack size={18}/></button><button className="control control-main tv-focus" aria-label={playing?"Pause":"Play"} onClick={()=>void toggle()} disabled={!active}>{playing?<Pause size={18}/>:<Play size={18} fill="currentColor"/>}</button><button className="control tv-focus" aria-label="Next entry" onClick={()=>stepTo(entryIndex+1,playing)} disabled={!active||Boolean(directEntry)||entryIndex>=entries.length-1}><SkipForward size={18}/></button><span className="timecode">{active?time(position):"00:00"} / {active?time(clipEnd):"00:00"}</span></div><div className="control-group"><Volume2 size={18}/><input type="range" aria-label="Volume" min="0" max="1" step="0.05" value={volume} onChange={(event)=>{const next=Number(event.target.value);setVolume(next);if(videoRef.current)videoRef.current.volume=next}} style={{width:90,accentColor:"#60a5fa"}}/><button className="control tv-focus" aria-label="Fullscreen" onClick={()=>void videoRef.current?.requestFullscreen()} disabled={!active}><Maximize size={17}/></button></div></div></div>
+      <div className="controls"><input className="timeline" type="range" aria-label="Playback position" min={active?.startSeconds??0} max={progressMax||1} step="0.1" value={Math.min(position,progressMax||0)} onChange={(event)=>seek(Number(event.target.value))} disabled={!active||duration===0} style={{width:"100%",accentColor:"#1769ff"}}/><div className="controls-row"><div className="control-group"><button className="control tv-focus" aria-label="Previous entry" onClick={()=>stepTo(entryIndex-1,playing)} disabled={!active||Boolean(directEntry)||entryIndex===0}><SkipBack size={18}/></button><button className="control control-main tv-focus" aria-label={playing?"Pause":"Play"} onClick={()=>void toggle()} disabled={!active}>{playing?<Pause size={18}/>:<Play size={18} fill="currentColor"/>}</button><button className="control tv-focus" aria-label="Next entry" onClick={()=>stepTo(entryIndex+1,playing)} disabled={!active||Boolean(directEntry)||entryIndex>=entries.length-1}><SkipForward size={18}/></button><span className="timecode">{active?time(position):"00:00"} / {active?time(clipEnd):"00:00"}</span></div><div className="control-group"><Volume2 size={18}/><input type="range" aria-label="Volume" min="0" max="1" step="0.05" value={volume} onChange={(event)=>{const next=Number(event.target.value);setVolume(next);if(videoRef.current)videoRef.current.volume=next}} style={{width:90,accentColor:"#60a5fa"}}/><button className="control tv-focus" aria-label="Fullscreen" onClick={openFullscreen} disabled={!active}><Maximize size={17}/></button></div></div></div>
     </div><div className="now-playing"><strong>{active?.name??"No video selected"}</strong><small>{directEntry?"Direct playback from your pCloud library":selected?`${selected.name} · Entry ${entryIndex+1} of ${entries.length} · Clip ${time(active?.startSeconds??0)}–${time(active?.endSeconds??null)}`:"Select a playlist from the queue panel or open a video from My Files."}</small></div>
-    <div className="notice">Private MP4 playback currently uses a server-side pCloud link request and a byte-range relay; the access token and temporary pCloud URL stay on the server. pCloud’s published streaming-method restriction still needs vendor confirmation before production use.</div>
+    {showExternalActions&&externalLinks&&<div className="card" style={{padding:14,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}><div style={{minWidth:0,flex:"1 1 240px"}}><strong style={{display:"block",fontSize:13}}>Play {compatibility.label} natively in an external player</strong><small style={{color:"#64748b",fontSize:11}}>Uses a 4-hour signed stream link without exposing your pCloud login token. Ideal for iPhone/iOS MKV, HEVC, and AC3/DTS files.</small></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><a href={clientPlatform.isIOS?externalLinks.vlcIosUrl:externalLinks.vlcUrl} className="btn btn-primary btn-sm tv-focus"><ExternalLink size={14}/>Open in VLC</a>{clientPlatform.isIOS&&<a href={externalLinks.infuseUrl} className="btn btn-sm tv-focus"><ExternalLink size={14}/>Open in Infuse</a>}<button type="button" className="btn btn-sm tv-focus" onClick={()=>void copyExternalStreamUrl()}>{copiedLink?<Check size={14}/>:<Copy size={14}/>}{copiedLink?"Copied":"Copy stream link"}</button></div></div>}
+    {active&&playbackMode!=="hls"&&compatibility.status!=="supported"&&compatibility.guidance&&<div className="notice" role="status"><strong>{compatibility.label} compatibility note:</strong> {compatibility.guidance}</div>}
+    <div className="notice">Private playback uses cached pCloud link lookups and a chunked byte-range relay (4 MB segments) so large files stream without serverless timeouts while keeping access tokens on the server. Incompatible formats like MKV/HEVC play in-browser when an FFmpeg HLS transcoder (`TRANSCODER_URL`) is configured, or directly on iPhone/Android/Windows via Open in VLC/Infuse.</div>
   </section><aside className="card queue"><div className="queue-head"><h2>Up next</h2><small>{entries.length} entries</small></div>
     {error&&<div className="notice" role="alert" style={{margin:12}}>{error}</div>}
     <label style={{display:"block",padding:"13px 14px 5px",fontSize:10,color:"#64748b"}}>Playlist</label><select className="playlist-name-input" aria-label="Choose playlist" style={{margin:"0 14px 12px",width:"calc(100% - 28px)"}} value={directEntry?"":playlistId} onChange={(event)=>selectPlaylist(event.target.value)} disabled={loading||playlists.length===0}><option value="">{loading?"Loading…":"Choose a playlist"}</option>{playlists.map((playlist)=><option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}</select>

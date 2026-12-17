@@ -4,6 +4,18 @@ import { useEffect, useState } from "react";
 
 export type PCloudConnectionState = "checking" | "connected" | "disconnected" | "error";
 
+export type PCloudAccountInfo = {
+  name: string;
+  email: string | null;
+  userId: string | null;
+  region: "US" | "Europe" | null;
+};
+
+export type PCloudConnectionDetails = {
+  state: PCloudConnectionState;
+  account: PCloudAccountInfo | null;
+};
+
 const CONNECTION_EVENT = "cloudplay:pcloud-connection";
 
 export function notifyPCloudConnectionChange(state: PCloudConnectionState) {
@@ -11,8 +23,20 @@ export function notifyPCloudConnectionChange(state: PCloudConnectionState) {
   window.dispatchEvent(new CustomEvent<PCloudConnectionState>(CONNECTION_EVENT, { detail: state }));
 }
 
-export function usePCloudConnection() {
-  const [state, setState] = useState<PCloudConnectionState>("checking");
+function parseAccountInfo(raw: unknown): PCloudAccountInfo | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const candidate = raw as Record<string, unknown>;
+  if (typeof candidate.name !== "string" || !candidate.name.trim()) return null;
+  return {
+    name: candidate.name.trim(),
+    email: typeof candidate.email === "string" && candidate.email.trim() ? candidate.email.trim() : null,
+    userId: typeof candidate.userId === "string" && candidate.userId.trim() ? candidate.userId.trim() : null,
+    region: candidate.region === "US" || candidate.region === "Europe" ? candidate.region : null,
+  };
+}
+
+export function usePCloudConnectionDetails(): PCloudConnectionDetails {
+  const [details, setDetails] = useState<PCloudConnectionDetails>({ state: "checking", account: null });
 
   useEffect(() => {
     let active = true;
@@ -22,7 +46,10 @@ export function usePCloudConnection() {
       const next = (event as CustomEvent<PCloudConnectionState>).detail;
       if (!next || !active) return;
       overridden = true;
-      setState(next);
+      setDetails((current) => ({
+        state: next,
+        account: next === "connected" ? current.account : null,
+      }));
     };
     window.addEventListener(CONNECTION_EVENT, onConnectionChange);
 
@@ -31,15 +58,20 @@ export function usePCloudConnection() {
         if (!response.ok) {
           throw new Error(`Connection status request failed (${response.status}).`);
         }
-        const data: { connected?: unknown } = await response.json();
+        const data: { connected?: unknown; account?: unknown } = await response.json();
         if (typeof data.connected !== "boolean") {
           throw new Error("Connection status response was invalid.");
         }
-        if (active && !overridden) setState(data.connected ? "connected" : "disconnected");
+        if (active && !overridden) {
+          setDetails({
+            state: data.connected ? "connected" : "disconnected",
+            account: data.connected ? parseAccountInfo(data.account) : null,
+          });
+        }
       })
       .catch((error: unknown) => {
         console.error("Could not check the pCloud connection status.", error);
-        if (active && !overridden) setState("error");
+        if (active && !overridden) setDetails({ state: "error", account: null });
       });
 
     return () => {
@@ -48,5 +80,9 @@ export function usePCloudConnection() {
     };
   }, []);
 
-  return state;
+  return details;
+}
+
+export function usePCloudConnection(): PCloudConnectionState {
+  return usePCloudConnectionDetails().state;
 }

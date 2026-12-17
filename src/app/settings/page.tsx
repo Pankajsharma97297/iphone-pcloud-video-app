@@ -6,7 +6,7 @@ import { Cloud, Download, LogOut, ShieldCheck, SlidersHorizontal, UserRound } fr
 import { PageHeading } from "@/components/app-shell";
 import { PwaInstallControl, usePwaInstall } from "@/components/pwa-install";
 import { PCloudBanner, SettingsRows } from "@/components/ui";
-import { notifyPCloudConnectionChange, usePCloudConnection } from "@/lib/use-pcloud-connection";
+import { notifyPCloudConnectionChange, usePCloudConnectionDetails } from "@/lib/use-pcloud-connection";
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -14,7 +14,7 @@ export default function SettingsPage() {
   const [playlistStatus, setPlaylistStatus] = useState("Checking playlist storage…");
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState("");
-  const pcloudState = usePCloudConnection();
+  const { state: pcloudState, account: pcloudAccount } = usePCloudConnectionDetails();
   const pwa = usePwaInstall();
 
   useEffect(() => {
@@ -102,6 +102,13 @@ export default function SettingsPage() {
                 <div>
                   <strong>pCloud account</strong>
                   <small aria-live="polite">{pcloudLabel}</small>
+                  {pcloudState === "connected" && pcloudAccount && (
+                    <small style={{ color: "#1e293b", fontWeight: 600 }}>
+                      Connected as {pcloudAccount.name}
+                      {pcloudAccount.email && pcloudAccount.email !== pcloudAccount.name ? ` (${pcloudAccount.email})` : ""}
+                      {pcloudAccount.region ? ` · ${pcloudAccount.region} region` : ""}
+                    </small>
+                  )}
                 </div>
                 {pcloudState === "disconnected" ? (
                   <a className="btn btn-sm btn-primary tv-focus" href="/api/auth/pcloud">
@@ -155,7 +162,9 @@ export default function SettingsPage() {
               <div className="setting-row">
                 <div>
                   <strong>Sign out</strong>
-                  <small aria-live="polite">Disconnect your pCloud account. Current status: {pcloudLabel}.</small>
+                  <small aria-live="polite">
+                    Disconnect your pCloud account{pcloudAccount ? ` (${pcloudAccount.name})` : ""}. Current status: {pcloudLabel}.
+                  </small>
                 </div>
                 <button className="btn btn-sm tv-focus" disabled={signingOut} onClick={() => void signOut()}>
                   <LogOut size={14} />

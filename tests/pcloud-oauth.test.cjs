@@ -170,6 +170,33 @@ test("OAuth callback validates state, exchanges code, stores token, and reports 
     assert.deepEqual(await disconnected.json(), { connected: false });
   });
 
+  await t.test("status includes connected pCloud account name, email, userId, and region when userinfo provides them", async () => {
+    global.fetch = async () => new Response(JSON.stringify({
+      result: 0,
+      email: "alex@example.com",
+      userid: 987654,
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+
+    const cookie = [
+      `${PCLOUD_TOKEN_COOKIE}=mock-access-token`,
+      `${PCLOUD_API_HOST_COOKIE}=https://eapi.pcloud.com`,
+      `${PCLOUD_LOCATION_COOKIE}=2`,
+    ].join("; ");
+    const status = await connectionStatus(requestWithCookie("http://localhost:3000/api/auth/pcloud/status", cookie));
+    assert.deepEqual(await status.json(), {
+      connected: true,
+      account: {
+        name: "alex@example.com",
+        email: "alex@example.com",
+        userId: "987654",
+        region: "Europe",
+      },
+    });
+  });
+
   await t.test("reports pCloud token rejection without saving a token", async () => {
     const auth = await beginOAuth();
     global.fetch = async () => new Response(JSON.stringify({ result: 2000, error: "Invalid code" }), {
