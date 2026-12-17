@@ -44,6 +44,7 @@ export default function PlayerPage() {
   const [buffering, setBuffering] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
+  const [scrubPosition, setScrubPosition] = useState<number | null>(null);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -56,6 +57,10 @@ export default function PlayerPage() {
   const continueRef = useRef(false);
   const resumeSeekRef = useRef<{ entryId: string; positionSeconds: number } | null>(null);
   const lastSavedAtRef = useRef(0);
+  const lastPlayedTimeRef = useRef(-1);
+  const scrubRef = useRef<number | null>(null);
+  const pointerScrubbingRef = useRef(false);
+  const keyboardSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestedPlaylistRef = useRef<string>("");
 
   useEffect(() => {
@@ -216,6 +221,14 @@ export default function PlayerPage() {
     setCopiedLink(false);
     setExternalLinks(null);
     setPlaybackMode("relay");
+    if (keyboardSeekTimerRef.current) {
+      clearTimeout(keyboardSeekTimerRef.current);
+      keyboardSeekTimerRef.current = null;
+    }
+    scrubRef.current = null;
+    pointerScrubbingRef.current = false;
+    lastPlayedTimeRef.current = -1;
+    setScrubPosition(null);
     const resumeTarget = resumeSeekRef.current?.entryId === activeId ? resumeSeekRef.current.positionSeconds : activeStartSeconds;
     setPosition(resumeTarget);
     setDuration(0);
@@ -435,8 +448,13 @@ export default function PlayerPage() {
   function onTimeUpdate() {
     const video = videoRef.current;
     if (!video || !active) return;
-    if (video.readyState >= 3) setBuffering(false);
-    setPosition(video.currentTime);
+    if (video.readyState >= 3 || (!video.paused && video.currentTime !== lastPlayedTimeRef.current)) {
+      setBuffering(false);
+    }
+    lastPlayedTimeRef.current = video.currentTime;
+    if (scrubRef.current === null) {
+      setPosition(video.currentTime);
+    }
     persistPosition(video.currentTime);
     if (active.endSeconds !== null && video.currentTime >= active.endSeconds) {
       video.pause();
@@ -450,11 +468,37 @@ export default function PlayerPage() {
     const min = active.startSeconds;
     const max = active.endSeconds ?? duration;
     const clamped = Math.max(min, Math.min(max, value));
+    if (video.readyState < 3) setBuffering(true);
     video.currentTime = clamped;
     setPosition(clamped);
     persistPosition(clamped, true);
   }
 
+  function commitScrub() {
+    pointerScrubbingRef.current = false;
+    if (keyboardSeekTimerRef.current) {
+      clearTimeout(keyboardSeekTimerRef.current);
+      keyboardSeekTimerRef.current = null;
+    }
+    const target = scrubRef.current;
+    if (target === null) return;
+    scrubRef.current = null;
+    setScrubPosition(null);
+    seek(target);
+  }
+
+  function onScrubChange(value: number) {
+    scrubRef.current = value;
+    setScrubPosition(value);
+    if (!pointerScrubbingRef.current) {
+      if (keyboardSeekTimerRef.current) clearTimeout(keyboardSeekTimerRef.current);
+      keyboardSeekTimerRef.current = setTimeout(() => {
+        commitScrub();
+      }, 150);
+    }
+  }
+
+  const displayedPosition = scrubPosition ?? position;
   const clipEnd = active?.endSeconds ?? duration;
   const progressMax = Math.max(active?.startSeconds ?? 0, clipEnd);
   const showExternalActions = Boolean(active && externalLinks && (error || (playbackMode !== "hls" && compatibility.status !== "supported")));
@@ -471,23 +515,26 @@ export default function PlayerPage() {
         preload={active ? "auto" : "metadata"}
         onLoadStart={()=>{if(active)setBuffering(true)}}
         onLoadedMetadata={onLoadedMetadata}
+        onLoadedData={()=>setBuffering(false)}
         onCanPlay={()=>setBuffering(false)}
         onCanPlayThrough={()=>setBuffering(false)}
+        onSeeking={()=>{if(videoRef.current&&videoRef.current.readyState<3)setBuffering(true)}}
+        onSeeked={()=>{if(videoRef.current&&(videoRef.current.readyState>=2||videoRef.current.paused))setBuffering(false)}}
         onWaiting={()=>setBuffering(true)}
         onPlaying={()=>{setBuffering(false);setPlaying(true)}}
         onStalled={()=>{if(videoRef.current&&videoRef.current.readyState<3)setBuffering(true)}}
         onTimeUpdate={onTimeUpdate}
         onPlay={()=>setPlaying(true)}
-        onPause={()=>{setPlaying(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}}
-        onEnded={advance}
+        onPause={()=>{setPlaying(false);setBuffering(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}}
+        onEnded={()=>{setBuffering(false);advance()}}
         onError={()=>void handleVideoError()}
         style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}
       />
       {!active&&<div className="video-center" style={{position:"absolute",inset:0}}><div className="cloud-mark"><Play size={25}/></div><strong style={{color:"#e2e8f0",fontSize:14}}>Ready when you are</strong><span>Choose a video from My Files or select a saved playlist.</span><Link href="/files" className="btn btn-primary btn-sm tv-focus" style={{marginTop:4}}>Browse pCloud files</Link></div>}
-      {active&&buffering&&!error&&<div aria-live="polite" style={{position:"absolute",inset:"auto auto 12px 12px",padding:"6px 10px",borderRadius:8,background:"#0f172ad9",color:"#cbd5e1",fontSize:11,border:"1px solid #334155"}}>{playbackMode==="hls"?"Preparing HLS stream…":"Buffering video…"}</div>}
+      {active&&buffering&&!error&&<div role="status" aria-label="Buffering" style={{position:"absolute",inset:0,display:"grid",placeItems:"center",pointerEvents:"none"}}><span className="player-spinner"/></div>}
       {error&&active&&<div role="alert" style={{position:"absolute",inset:"auto 12px 12px",padding:12,borderRadius:10,background:"#1f2937f2",color:"#fecaca",fontSize:12,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}><span style={{flex:"1 1 200px"}}>{error}</span><div style={{display:"flex",gap:8,flexWrap:"wrap"}}>{externalLinks&&<a href={clientPlatform.isIOS?externalLinks.vlcIosUrl:externalLinks.vlcUrl} className="btn btn-sm tv-focus" style={{background:"#1769ff",borderColor:"#1769ff",color:"#fff"}}><ExternalLink size={13}/>Open in VLC</a>}<button type="button" className="btn btn-sm tv-focus" onClick={retryStream} style={{background:"#334155",borderColor:"#475569",color:"#f8fafc"}}><RotateCw size={13}/>Retry</button></div></div>}
     </div>
-      <div className="controls"><input className="timeline" type="range" aria-label="Playback position" min={active?.startSeconds??0} max={progressMax||1} step="0.1" value={Math.min(position,progressMax||0)} onChange={(event)=>seek(Number(event.target.value))} disabled={!active||duration===0} style={{width:"100%",accentColor:"#1769ff"}}/><div className="controls-row"><div className="control-group"><button className="control tv-focus" aria-label="Previous entry" onClick={()=>stepTo(entryIndex-1,playing)} disabled={!active||Boolean(directEntry)||entryIndex===0}><SkipBack size={18}/></button><button className="control control-main tv-focus" aria-label={playing?"Pause":"Play"} onClick={()=>void toggle()} disabled={!active}>{playing?<Pause size={18}/>:<Play size={18} fill="currentColor"/>}</button><button className="control tv-focus" aria-label="Next entry" onClick={()=>stepTo(entryIndex+1,playing)} disabled={!active||Boolean(directEntry)||entryIndex>=entries.length-1}><SkipForward size={18}/></button><span className="timecode">{active?time(position):"00:00"} / {active?time(clipEnd):"00:00"}</span></div><div className="control-group"><Volume2 size={18}/><input type="range" aria-label="Volume" min="0" max="1" step="0.05" value={volume} onChange={(event)=>{const next=Number(event.target.value);setVolume(next);if(videoRef.current)videoRef.current.volume=next}} style={{width:90,accentColor:"#60a5fa"}}/><button className="control tv-focus" aria-label="Fullscreen" onClick={openFullscreen} disabled={!active}><Maximize size={17}/></button></div></div></div>
+      <div className="controls"><input className="timeline" type="range" aria-label="Playback position" min={active?.startSeconds??0} max={progressMax||1} step="0.1" value={Math.min(displayedPosition,progressMax||0)} onPointerDown={()=>{pointerScrubbingRef.current=true}} onTouchStart={()=>{pointerScrubbingRef.current=true}} onMouseDown={()=>{pointerScrubbingRef.current=true}} onChange={(event)=>onScrubChange(Number(event.target.value))} onPointerUp={commitScrub} onPointerCancel={commitScrub} onTouchEnd={commitScrub} onTouchCancel={commitScrub} onMouseUp={commitScrub} onKeyUp={commitScrub} onBlur={commitScrub} disabled={!active||duration===0} style={{width:"100%",accentColor:"#1769ff"}}/><div className="controls-row"><div className="control-group"><button className="control tv-focus" aria-label="Previous entry" onClick={()=>stepTo(entryIndex-1,playing)} disabled={!active||Boolean(directEntry)||entryIndex===0}><SkipBack size={18}/></button><button className="control control-main tv-focus" aria-label={playing?"Pause":"Play"} onClick={()=>void toggle()} disabled={!active}>{playing?<Pause size={18}/>:<Play size={18} fill="currentColor"/>}</button><button className="control tv-focus" aria-label="Next entry" onClick={()=>stepTo(entryIndex+1,playing)} disabled={!active||Boolean(directEntry)||entryIndex>=entries.length-1}><SkipForward size={18}/></button><span className="timecode">{active?time(displayedPosition):"00:00"} / {active?time(clipEnd):"00:00"}</span></div><div className="control-group"><Volume2 size={18}/><input type="range" aria-label="Volume" min="0" max="1" step="0.05" value={volume} onChange={(event)=>{const next=Number(event.target.value);setVolume(next);if(videoRef.current)videoRef.current.volume=next}} style={{width:90,accentColor:"#60a5fa"}}/><button className="control tv-focus" aria-label="Fullscreen" onClick={openFullscreen} disabled={!active}><Maximize size={17}/></button></div></div></div>
     </div><div className="now-playing"><strong>{active?.name??"No video selected"}</strong><small>{directEntry?"Direct playback from your pCloud library":selected?`${selected.name} · Entry ${entryIndex+1} of ${entries.length} · Clip ${time(active?.startSeconds??0)}–${time(active?.endSeconds??null)}`:"Select a playlist from the queue panel or open a video from My Files."}</small></div>
     {showExternalActions&&externalLinks&&<div className="card" style={{padding:14,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}><div style={{minWidth:0,flex:"1 1 240px"}}><strong style={{display:"block",fontSize:13}}>Play {compatibility.label} natively in an external player</strong><small style={{color:"#64748b",fontSize:11}}>Uses a 4-hour signed stream link without exposing your pCloud login token. Ideal for iPhone/iOS MKV, HEVC, and AC3/DTS files.</small></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><a href={clientPlatform.isIOS?externalLinks.vlcIosUrl:externalLinks.vlcUrl} className="btn btn-primary btn-sm tv-focus"><ExternalLink size={14}/>Open in VLC</a>{clientPlatform.isIOS&&<a href={externalLinks.infuseUrl} className="btn btn-sm tv-focus"><ExternalLink size={14}/>Open in Infuse</a>}<button type="button" className="btn btn-sm tv-focus" onClick={()=>void copyExternalStreamUrl()}>{copiedLink?<Check size={14}/>:<Copy size={14}/>}{copiedLink?"Copied":"Copy stream link"}</button></div></div>}
     {active&&playbackMode!=="hls"&&compatibility.status!=="supported"&&compatibility.guidance&&<div className="notice" role="status"><strong>{compatibility.label} compatibility note:</strong> {compatibility.guidance}</div>}
