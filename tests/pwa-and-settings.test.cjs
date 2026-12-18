@@ -138,3 +138,19 @@ test("Mobile layout prevents horizontal overflow and keeps banner buttons readab
   assert.match(appShellSource, /connection-text/);
   assert.match(appShellSource, /search-shortcut/);
 });
+
+test("AppShell displays connected pCloud account name and initials instead of hardcoded Guest", () => {
+  require.cache["next/navigation"] = { id: "next/navigation", filename: "next/navigation", loaded: true, exports: { usePathname: () => "/" } };
+  const nextLinkPath = originalResolveFilename.call(Module, "next/link", module, false);
+  const { getAccountInitials } = require("../src/components/app-shell.tsx");
+  const appShellSource = fs.readFileSync(path.join(root, "src/components/app-shell.tsx"), "utf8");
+
+  assert.ok(nextLinkPath);
+  assert.match(appShellSource, /usePCloudConnectionDetails/);
+  assert.match(appShellSource, /profileInitials/);
+  assert.match(appShellSource, /profileName/);
+  assert.equal(getAccountInitials("Pankaj Sharma"), "PS");
+  assert.equal(getAccountInitials("pankaj@example.com"), "PA");
+  assert.equal(getAccountInitials("pankaj.sharma@example.com"), "PS");
+  assert.equal(getAccountInitials("pCloud ID 12345"), "PI");
+});
