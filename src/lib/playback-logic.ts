@@ -13,6 +13,11 @@ export function shouldAdvanceEntry(entryId: string, currentTime: number, end: nu
   return end !== null && currentTime >= end && entryId !== advancedEntryId;
 }
 
+export function clampClipTime(currentTime: number, start: number, end: number | null, duration: number): number {
+  const upper = end === null ? duration : Math.min(duration || end, end);
+  return Math.max(start, Math.min(currentTime, upper));
+}
+
 export function nextEntryIndex(currentIndex: number, entryCount: number): number | null {
   return currentIndex + 1 < entryCount ? currentIndex + 1 : null;
 }

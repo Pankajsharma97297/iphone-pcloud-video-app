@@ -8,7 +8,7 @@ import { PageHeading } from "@/components/app-shell";
 import { loadPlaybackResume, savePlaybackResume } from "@/lib/playback-resume";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 import { assessVideoPlayback, describeVideoPlaybackError, isIOSDevice } from "@/lib/video-compatibility";
-import { clampPlaybackStart, nextEntryIndex, shouldAdvanceEntry } from "@/lib/playback-logic";
+import { clampClipTime, clampPlaybackStart, nextEntryIndex, shouldAdvanceEntry } from "@/lib/playback-logic";
 
 type Entry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
 type Playlist = { id: string; name: string; entries: Entry[] };
@@ -447,6 +447,21 @@ export default function PlayerPage() {
     }
   }
 
+  function enforceClipBoundary() {
+    const video = videoRef.current;
+    if (!video || !active || active.endSeconds === null || video.currentTime < active.endSeconds) return;
+
+    const boundary = Math.min(active.endSeconds, duration || active.endSeconds);
+    const shouldAdvance = shouldAdvanceEntry(active.id, video.currentTime, active.endSeconds, advancedEntryRef.current);
+    if (shouldAdvance) advancedEntryRef.current = active.id;
+    video.pause();
+    if (video.currentTime !== boundary) video.currentTime = boundary;
+    setPosition(boundary);
+    persistPosition(boundary, true);
+
+    if (shouldAdvance) advance();
+  }
+
   function onTimeUpdate() {
     const video = videoRef.current;
     if (!video || !active) return;
@@ -458,19 +473,14 @@ export default function PlayerPage() {
       setPosition(video.currentTime);
     }
     persistPosition(video.currentTime);
-    if (shouldAdvanceEntry(active.id, video.currentTime, active.endSeconds, advancedEntryRef.current)) {
-      advancedEntryRef.current = active.id;
-      video.pause();
-      advance();
-    }
+    enforceClipBoundary();
   }
 
   function seek(value: number) {
     const video = videoRef.current;
     if (!video || !active) return;
     const min = active.startSeconds;
-    const max = active.endSeconds ?? duration;
-    const clamped = Math.max(min, Math.min(max, value));
+    const clamped = clampClipTime(value, min, active.endSeconds, duration);
     if (video.readyState < 3) setBuffering(true);
     video.currentTime = clamped;
     setPosition(clamped);
@@ -521,7 +531,7 @@ export default function PlayerPage() {
         onLoadedData={()=>setBuffering(false)}
         onCanPlay={()=>setBuffering(false)}
         onCanPlayThrough={()=>setBuffering(false)}
-        onSeeking={()=>{if(videoRef.current&&videoRef.current.readyState<3)setBuffering(true)}}
+        onSeeking={()=>{if(videoRef.current&&videoRef.current.readyState<3)setBuffering(true);enforceClipBoundary()}}
         onSeeked={()=>{if(videoRef.current&&(videoRef.current.readyState>=2||videoRef.current.paused))setBuffering(false)}}
         onWaiting={()=>setBuffering(true)}
         onPlaying={()=>{setBuffering(false);setPlaying(true)}}

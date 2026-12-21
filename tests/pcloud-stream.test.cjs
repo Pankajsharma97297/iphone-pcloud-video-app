@@ -45,7 +45,7 @@ const {
   verifyStreamGrant,
 } = require("../src/lib/stream-grant.ts");
 
-const { parseTimestamp, clampPlaybackStart, shouldAdvanceEntry, nextEntryIndex, getRangeResponseError } = require("../src/lib/playback-logic.ts");
+const { parseTimestamp, clampPlaybackStart, clampClipTime, shouldAdvanceEntry, nextEntryIndex, getRangeResponseError } = require("../src/lib/playback-logic.ts");
 
 test("parseAndClampRange preserves requested byte ranges for seeking", () => {
   const twoPointFiveGb = 2_500_000_000;
@@ -232,6 +232,25 @@ test("playback starts after metadata, clamps start, enforces end once, and advan
   assert.equal(nextEntryIndex(0, 3), 1);
   assert.equal(nextEntryIndex(1, 3), 2);
   assert.equal(nextEntryIndex(2, 3), null);
+});
+
+test("a 00:00–00:05 clip clamps every observed playhead position at five seconds and advances once", () => {
+  const clipEnd = parseTimestamp("00:05");
+  assert.equal(clampClipTime(4.9, 0, clipEnd, 30), 4.9);
+  assert.equal(clampClipTime(8, 0, clipEnd, 30), 5);
+  assert.equal(clampClipTime(20, 0, clipEnd, 30), 5);
+
+  let advancedId = "";
+  let advances = 0;
+  for (const observedTime of [4.9, 8, 8]) {
+    if (shouldAdvanceEntry("entry-one", observedTime, clipEnd, advancedId)) {
+      advancedId = "entry-one";
+      advances += 1;
+    }
+  }
+  assert.equal(advances, 1);
+  assert.equal(nextEntryIndex(0, 2), 1);
+  assert.equal(nextEntryIndex(1, 2), null);
 });
 
 test("range response validation rejects ignored or malformed pCloud ranges", () => {
