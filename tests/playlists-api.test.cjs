@@ -118,6 +118,24 @@ test("playlist API filters non-video entries and persists removals and playlist 
     assert.deepEqual(reloaded.playlists[0].entries.map((entry) => entry.id), ["v2"]);
   });
 
+  await t.test("saves independent edited timestamps and returns them unchanged after reload", async () => {
+    const first = { id: "repeat-a", fileId: "30", name: "pCloud.mp4", contentType: "video/mp4", startSeconds: 0, endSeconds: 5 };
+    const second = { id: "repeat-b", fileId: "30", name: "pCloud.mp4", contentType: "video/mp4", startSeconds: 17, endSeconds: 39 };
+    rows = [playlistRow([first, second])];
+
+    const edited = [{ ...first, startSeconds: 12, endSeconds: 45 }, second];
+    const response = await updatePlaylist(request(`/api/playlists/${playlistId}`, "PATCH", { entries: edited }), { params: Promise.resolve({ playlistId }) });
+    assert.equal(response.status, 200);
+    assert.deepEqual(rows[0].entries.map(({ id, startSeconds, endSeconds }) => [id, startSeconds, endSeconds]), [
+      ["repeat-a", 12, 45], ["repeat-b", 17, 39],
+    ]);
+
+    const reloaded = await (await listPlaylists(request("/api/playlists"))).json();
+    assert.deepEqual(reloaded.playlists[0].entries.map(({ id, startSeconds, endSeconds }) => [id, startSeconds, endSeconds]), [
+      ["repeat-a", 12, 45], ["repeat-b", 17, 39],
+    ]);
+  });
+
   await t.test("deletes the database row and reports missing playlists", async () => {
     rows = [playlistRow([])];
     const response = await deletePlaylist(request(`/api/playlists/${playlistId}`, "DELETE"), { params: Promise.resolve({ playlistId }) });
