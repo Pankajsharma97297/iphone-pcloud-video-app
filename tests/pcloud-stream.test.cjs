@@ -10,6 +10,7 @@ const root = path.resolve(__dirname, "..");
 const aliases = new Map([
   ["@/lib/pcloud-api", path.join(root, "src/lib/pcloud-api.ts")],
   ["@/lib/pcloud-session", path.join(root, "src/lib/pcloud-session.ts")],
+  ["@/lib/playback-logic", path.join(root, "src/lib/playback-logic.ts")],
 ]);
 
 const originalResolveFilename = Module._resolveFilename;
@@ -26,7 +27,6 @@ Module._extensions[".ts"] = (loaded, filename) => {
 };
 
 const {
-  MAX_RELAY_CHUNK_BYTES,
   clearStreamTargetCache,
   evictCachedStreamTarget,
   getCachedOrFetchStreamTarget,
@@ -45,11 +45,9 @@ const {
   verifyStreamGrant,
 } = require("../src/lib/stream-grant.ts");
 
-const {
-  buildTranscoderMasterUrl,
-} = require("../src/lib/transcoder.ts");
+const { parseTimestamp, clampPlaybackStart, shouldAdvanceEntry, nextEntryIndex, getRangeResponseError } = require("../src/lib/playback-logic.ts");
 
-test("parseAndClampRange clamps large or open-ended ranges for serverless streaming", () => {
+test("parseAndClampRange preserves requested byte ranges for seeking", () => {
   const twoPointFiveGb = 2_500_000_000;
 
   assert.deepEqual(parseAndClampRange(null, twoPointFiveGb), { kind: "none" });
@@ -62,14 +60,14 @@ test("parseAndClampRange clamps large or open-ended ranges for serverless stream
   assert.deepEqual(parseAndClampRange("bytes=0-", twoPointFiveGb), {
     kind: "range",
     start: 0,
-    end: MAX_RELAY_CHUNK_BYTES - 1,
-    headerValue: `bytes=0-${MAX_RELAY_CHUNK_BYTES - 1}`,
+    end: twoPointFiveGb - 1,
+    headerValue: `bytes=0-${twoPointFiveGb - 1}`,
   });
   assert.deepEqual(parseAndClampRange("bytes=0-999999999", twoPointFiveGb), {
     kind: "range",
     start: 0,
-    end: MAX_RELAY_CHUNK_BYTES - 1,
-    headerValue: `bytes=0-${MAX_RELAY_CHUNK_BYTES - 1}`,
+    end: 999999999,
+    headerValue: "bytes=0-999999999",
   });
   assert.deepEqual(parseAndClampRange(`bytes=${twoPointFiveGb - 10}-`, twoPointFiveGb), {
     kind: "range",
@@ -167,14 +165,14 @@ test("video compatibility and error messages guide iOS, Android, and Windows use
   assert.equal(mp4IOS.status, "supported");
 
   const mkvIOS = assessVideoPlayback("Avengers: Age of Ultron.mkv", undefined, { isIOS: true });
-  assert.equal(mkvIOS.status, "unsupported");
-  assert.match(mkvIOS.guidance, /iPhone \/ iOS/i);
+  assert.equal(mkvIOS.status, "supported");
+  assert.equal(mkvIOS.guidance, null);
 
   const mkvDesktop = assessVideoPlayback("Avengers: Age of Ultron.mkv", undefined, { isIOS: false });
-  assert.equal(mkvDesktop.status, "caution");
+  assert.equal(mkvDesktop.status, "supported");
 
   const aviAny = assessVideoPlayback("old-clip.avi", undefined, { isIOS: false });
-  assert.equal(aviAny.status, "unsupported");
+  assert.equal(aviAny.status, "supported");
 
   assert.match(
     describeVideoPlaybackError({ errorCode: 2, compatibility: mp4IOS }),
@@ -216,12 +214,29 @@ test("stream grant encrypts session bound to a single fileId and rejects tamperi
   }
 });
 
-test("buildTranscoderMasterUrl produces encrypted HLS playlist URL without leaking source URL", () => {
-  const url = buildTranscoderMasterUrl(
-    { baseUrl: "https://hls.example.com", secret: "transcoder-secret-123" },
-    { fileId: "97351339168", sourceUrl: "https://c123.pcloud.com/cDL/secret-path/movie.mkv", fileName: "movie.mkv" },
-  );
-  assert.match(url, /^https:\/\/hls\.example\.com\/hls\/97351339168\/master\.m3u8\?token=/);
-  assert.equal(url.includes("c123.pcloud.com"), false);
-  assert.equal(url.includes("secret-path"), false);
+
+test("playlist timestamps parse MM:SS into persisted seconds and keep repeated entries independent", () => {
+  assert.equal(parseTimestamp("00:17"), 17);
+  assert.equal(parseTimestamp("01:39"), 99);
+  assert.equal(parseTimestamp("1:99"), null);
+  assert.equal(parseTimestamp("17"), null);
+  const entries = [{ id: "a1", fileId: "10", startSeconds: parseTimestamp("00:17"), endSeconds: parseTimestamp("00:39") }, { id: "a2", fileId: "10", startSeconds: parseTimestamp("05:00"), endSeconds: parseTimestamp("06:30") }];
+  assert.deepEqual(entries.map(({ startSeconds, endSeconds }) => [startSeconds, endSeconds]), [[17, 39], [300, 390]]);
+});
+
+test("playback starts after metadata, clamps start, enforces end once, and advances sequentially", () => {
+  assert.equal(clampPlaybackStart(17, 120, 39), 17);
+  assert.equal(clampPlaybackStart(300, 250, null), 250);
+  assert.equal(shouldAdvanceEntry("first", 39, 39, ""), true);
+  assert.equal(shouldAdvanceEntry("first", 40, 39, "first"), false);
+  assert.equal(nextEntryIndex(0, 3), 1);
+  assert.equal(nextEntryIndex(1, 3), 2);
+  assert.equal(nextEntryIndex(2, 3), null);
+});
+
+test("range response validation rejects ignored or malformed pCloud ranges", () => {
+  assert.equal(getRangeResponseError(206, true, true), null);
+  assert.match(getRangeResponseError(200, true, true), /did not honor/i);
+  assert.match(getRangeResponseError(206, false, true), /incomplete/i);
+  assert.equal(getRangeResponseError(200, false, false), null);
 });

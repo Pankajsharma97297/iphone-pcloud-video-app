@@ -158,10 +158,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       return new Response(null, { status: 416, headers });
     }
 
-    const rangeHeader =
-      parsedRange.kind === "range" || parsedRange.kind === "passthrough"
-        ? parsedRange.headerValue
-        : undefined;
+    const rangeHeader = parsedRange.kind === "none" ? undefined : parsedRange.headerValue;
 
     const { target, upstream } = await fetchWithTargetRefresh(session, fileId, {
       method: "GET",
@@ -189,7 +186,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       );
     }
 
+    if (rangeHeader && upstream.status === 200) {
+      await upstream.body?.cancel().catch(() => undefined);
+      return NextResponse.json({ error: "pCloud did not honor the requested byte range." }, { status: 502 });
+    }
+
     const forwarded = buildStreamHeaders(target, upstream);
+    if (rangeHeader && upstream.status === 206 && !forwarded.has("content-range")) {
+      await upstream.body?.cancel().catch(() => undefined);
+      return NextResponse.json({ error: "pCloud returned an incomplete byte-range response." }, { status: 502 });
+    }
     return new Response(upstream.body, { status: upstream.status, headers: forwarded });
   } catch (error) {
     return handleStreamError(error, request.signal);

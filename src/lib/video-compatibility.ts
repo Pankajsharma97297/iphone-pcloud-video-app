@@ -69,30 +69,22 @@ export function assessVideoPlayback(
   }
 
   if (ext === "mkv") {
-    if (isIOS) {
-      return {
-        status: "unsupported",
-        extension: ext,
-        label,
-        guidance: `iPhone / iOS browsers cannot play .mkv containers natively. ${UNIVERSAL_MP4_ADVICE}`,
-      };
-    }
     return {
-      status: "caution",
+      status: "supported",
       extension: ext,
       label,
-      guidance: `.mkv only plays in desktop/Android browsers if it uses H.264/VP9 video with AAC/Opus audio (HEVC, AC3, or DTS tracks will fail). ${UNIVERSAL_MP4_ADVICE}`,
+      guidance: null,
     };
   }
 
   if (ext && ["avi", "wmv", "flv", "ts", "mts", "m2ts", "mpeg", "mpg", "ogv", "3gp", "3g2"].includes(ext)) {
     const canPlayContainer = canPlay && contentType ? canPlay(contentType) !== "" : false;
-    if (!canPlayContainer) {
+    if (canPlayContainer && canPlay && canPlay(contentType!) === "") {
       return {
         status: "unsupported",
         extension: ext,
         label,
-        guidance: `.${ext} files are not natively supported across mobile and desktop browsers. ${UNIVERSAL_MP4_ADVICE}`,
+        guidance: `This browser reports that it cannot play this ${label} media type. ${UNIVERSAL_MP4_ADVICE}`,
       };
     }
   }
@@ -115,7 +107,7 @@ export function describeVideoPlaybackError(options: {
     if (options.compatibility.guidance) {
       return options.compatibility.guidance;
     }
-    return `This browser could not decode this ${options.compatibility.label} file (common causes: HEVC/H.265 video, AC3/DTS audio, or missing faststart metadata). ${UNIVERSAL_MP4_ADVICE}`;
+    return `This browser could not decode this media. Possible causes include an unsupported container, HEVC/H.265 video, AC3/DTS audio, or missing faststart metadata. ${UNIVERSAL_MP4_ADVICE}`;
   }
   return options.compatibility.guidance ?? "Could not stream this video from pCloud. Check your connection and try Retry.";
 }

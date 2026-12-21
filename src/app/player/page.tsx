@@ -8,6 +8,7 @@ import { PageHeading } from "@/components/app-shell";
 import { loadPlaybackResume, savePlaybackResume } from "@/lib/playback-resume";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 import { assessVideoPlayback, describeVideoPlaybackError, isIOSDevice } from "@/lib/video-compatibility";
+import { clampPlaybackStart, nextEntryIndex, shouldAdvanceEntry } from "@/lib/playback-logic";
 
 type Entry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
 type Playlist = { id: string; name: string; entries: Entry[] };
@@ -16,7 +17,6 @@ type PlaybackSourceResponse = {
   mode?: "hls" | "relay";
   hlsUrl?: string;
   streamUrl?: string;
-  transcoderConfigured?: boolean;
   error?: string;
 };
 type ExternalLinks = {
@@ -58,6 +58,7 @@ export default function PlayerPage() {
   const resumeSeekRef = useRef<{ entryId: string; positionSeconds: number } | null>(null);
   const lastSavedAtRef = useRef(0);
   const lastPlayedTimeRef = useRef(-1);
+  const advancedEntryRef = useRef("");
   const scrubRef = useRef<number | null>(null);
   const pointerScrubbingRef = useRef(false);
   const keyboardSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -228,6 +229,7 @@ export default function PlayerPage() {
     scrubRef.current = null;
     pointerScrubbingRef.current = false;
     lastPlayedTimeRef.current = -1;
+    advancedEntryRef.current = "";
     setScrubPosition(null);
     const resumeTarget = resumeSeekRef.current?.entryId === activeId ? resumeSeekRef.current.positionSeconds : activeStartSeconds;
     setPosition(resumeTarget);
@@ -385,7 +387,7 @@ export default function PlayerPage() {
     const validDuration = Number.isFinite(video.duration) ? video.duration : 0;
     setDuration(validDuration);
 
-    let initialTime = active.startSeconds;
+    let initialTime = clampPlaybackStart(active.startSeconds, validDuration, active.endSeconds);
     if (resumeSeekRef.current?.entryId === active.id) {
       const maxAllowed = active.endSeconds ?? (validDuration > 0 ? validDuration : resumeSeekRef.current.positionSeconds);
       initialTime = Math.max(active.startSeconds, Math.min(maxAllowed, resumeSeekRef.current.positionSeconds));
@@ -394,9 +396,8 @@ export default function PlayerPage() {
       initialTime = Math.min(active.startSeconds, validDuration);
     }
 
-    if (initialTime > 0) {
-      video.currentTime = initialTime;
-    }
+    // Metadata is available here; assigning currentTime before this event can be ignored by browsers.
+    video.currentTime = initialTime;
     setPosition(initialTime);
     setBuffering(false);
     if (continueRef.current) {
@@ -438,7 +439,8 @@ export default function PlayerPage() {
       setPlaying(false);
       return;
     }
-    if (entryIndex + 1 < entries.length) stepTo(entryIndex + 1, true);
+    const nextIndex = nextEntryIndex(entryIndex, entries.length);
+    if (nextIndex !== null) stepTo(nextIndex, true);
     else {
       continueRef.current = false;
       setPlaying(false);
@@ -456,7 +458,8 @@ export default function PlayerPage() {
       setPosition(video.currentTime);
     }
     persistPosition(video.currentTime);
-    if (active.endSeconds !== null && video.currentTime >= active.endSeconds) {
+    if (shouldAdvanceEntry(active.id, video.currentTime, active.endSeconds, advancedEntryRef.current)) {
+      advancedEntryRef.current = active.id;
       video.pause();
       advance();
     }
@@ -501,7 +504,7 @@ export default function PlayerPage() {
   const displayedPosition = scrubPosition ?? position;
   const clipEnd = active?.endSeconds ?? duration;
   const progressMax = Math.max(active?.startSeconds ?? 0, clipEnd);
-  const showExternalActions = Boolean(active && externalLinks && (error || (playbackMode !== "hls" && compatibility.status !== "supported")));
+  const showExternalActions = Boolean(active && externalLinks && error);
 
   return <div className="content"><PageHeading eyebrow="NOW PLAYING" title="Media Player" description="Play private pCloud videos directly or from your saved playlists."/><div className="player-layout"><section>
     <div className="card player-card"><div className="video-surface" style={{display:"block",minHeight:0,aspectRatio:"16 / 9"}}>
@@ -528,7 +531,7 @@ export default function PlayerPage() {
         onPause={()=>{setPlaying(false);setBuffering(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}}
         onEnded={()=>{setBuffering(false);advance()}}
         onError={()=>void handleVideoError()}
-        style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}
+        style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",minHeight:"min(42vw,420px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}
       />
       {!active&&<div className="video-center" style={{position:"absolute",inset:0}}><div className="cloud-mark"><Play size={25}/></div><strong style={{color:"#e2e8f0",fontSize:14}}>Ready when you are</strong><span>Choose a video from My Files or select a saved playlist.</span><Link href="/files" className="btn btn-primary btn-sm tv-focus" style={{marginTop:4}}>Browse pCloud files</Link></div>}
       {active&&buffering&&!error&&<div role="status" aria-label="Buffering" style={{position:"absolute",inset:0,display:"grid",placeItems:"center",pointerEvents:"none"}}><span className="player-spinner"/></div>}
@@ -537,7 +540,6 @@ export default function PlayerPage() {
       <div className="controls"><input className="timeline" type="range" aria-label="Playback position" min={active?.startSeconds??0} max={progressMax||1} step="0.1" value={Math.min(displayedPosition,progressMax||0)} onPointerDown={()=>{pointerScrubbingRef.current=true}} onTouchStart={()=>{pointerScrubbingRef.current=true}} onMouseDown={()=>{pointerScrubbingRef.current=true}} onChange={(event)=>onScrubChange(Number(event.target.value))} onPointerUp={commitScrub} onPointerCancel={commitScrub} onTouchEnd={commitScrub} onTouchCancel={commitScrub} onMouseUp={commitScrub} onKeyUp={commitScrub} onBlur={commitScrub} disabled={!active||duration===0} style={{width:"100%",accentColor:"#1769ff"}}/><div className="controls-row"><div className="control-group"><button className="control tv-focus" aria-label="Previous entry" onClick={()=>stepTo(entryIndex-1,playing)} disabled={!active||Boolean(directEntry)||entryIndex===0}><SkipBack size={18}/></button><button className="control control-main tv-focus" aria-label={playing?"Pause":"Play"} onClick={()=>void toggle()} disabled={!active}>{playing?<Pause size={18}/>:<Play size={18} fill="currentColor"/>}</button><button className="control tv-focus" aria-label="Next entry" onClick={()=>stepTo(entryIndex+1,playing)} disabled={!active||Boolean(directEntry)||entryIndex>=entries.length-1}><SkipForward size={18}/></button><span className="timecode">{active?time(displayedPosition):"00:00"} / {active?time(clipEnd):"00:00"}</span></div><div className="control-group"><Volume2 size={18}/><input type="range" aria-label="Volume" min="0" max="1" step="0.05" value={volume} onChange={(event)=>{const next=Number(event.target.value);setVolume(next);if(videoRef.current)videoRef.current.volume=next}} style={{width:90,accentColor:"#60a5fa"}}/><button className="control tv-focus" aria-label="Fullscreen" onClick={openFullscreen} disabled={!active}><Maximize size={17}/></button></div></div></div>
     </div><div className="now-playing"><strong>{active?.name??"No video selected"}</strong><small>{directEntry?"Direct playback from your pCloud library":selected?`${selected.name} · Entry ${entryIndex+1} of ${entries.length} · Clip ${time(active?.startSeconds??0)}–${time(active?.endSeconds??null)}`:"Select a playlist from the queue panel or open a video from My Files."}</small></div>
     {showExternalActions&&externalLinks&&<div className="card" style={{padding:14,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}><div style={{minWidth:0,flex:"1 1 240px"}}><strong style={{display:"block",fontSize:13}}>Play {compatibility.label} natively in an external player</strong><small style={{color:"#64748b",fontSize:11}}>Uses a 4-hour signed stream link without exposing your pCloud login token. Ideal for iPhone/iOS MKV, HEVC, and AC3/DTS files.</small></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><a href={clientPlatform.isIOS?externalLinks.vlcIosUrl:externalLinks.vlcUrl} className="btn btn-primary btn-sm tv-focus"><ExternalLink size={14}/>Open in VLC</a>{clientPlatform.isIOS&&<a href={externalLinks.infuseUrl} className="btn btn-sm tv-focus"><ExternalLink size={14}/>Open in Infuse</a>}<button type="button" className="btn btn-sm tv-focus" onClick={()=>void copyExternalStreamUrl()}>{copiedLink?<Check size={14}/>:<Copy size={14}/>}{copiedLink?"Copied":"Copy stream link"}</button></div></div>}
-    {active&&playbackMode!=="hls"&&compatibility.status!=="supported"&&compatibility.guidance&&<div className="notice" role="status"><strong>{compatibility.label} compatibility note:</strong> {compatibility.guidance}</div>}
   </section><aside className="card queue"><div className="queue-head"><h2>Up next</h2><small>{entries.length} entries</small></div>
     {error&&<div className="notice" role="alert" style={{margin:12}}>{error}</div>}
     <label style={{display:"block",padding:"13px 14px 5px",fontSize:10,color:"#64748b"}}>Playlist</label><select className="playlist-name-input" aria-label="Choose playlist" style={{margin:"0 14px 12px",width:"calc(100% - 28px)"}} value={directEntry?"":playlistId} onChange={(event)=>selectPlaylist(event.target.value)} disabled={loading||playlists.length===0}><option value="">{loading?"Loading…":"Choose a playlist"}</option>{playlists.map((playlist)=><option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}</select>

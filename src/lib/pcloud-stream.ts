@@ -110,7 +110,6 @@ export function resolveVideoContentType(
 export function parseAndClampRange(
   rangeHeader: string | null,
   totalSize?: number,
-  maxChunkBytes: number = MAX_RELAY_CHUNK_BYTES,
 ): ClampedRangeResult {
   if (!rangeHeader || !rangeHeader.trim()) return { kind: "none" };
 
@@ -132,11 +131,10 @@ export function parseAndClampRange(
     if (totalSize !== undefined) {
       if (totalSize === 0) return { kind: "invalid" };
       const start = Math.max(0, totalSize - suffixLength);
-      const end = Math.min(totalSize - 1, start + maxChunkBytes - 1);
+      const end = totalSize - 1;
       return { kind: "range", start, end, headerValue: `bytes=${start}-${end}` };
     }
-    const cappedSuffix = Math.min(suffixLength, maxChunkBytes);
-    return { kind: "passthrough", headerValue: `bytes=-${cappedSuffix}` };
+    return { kind: "passthrough", headerValue: `bytes=-${suffixLength}` };
   }
 
   const rangeMatch = /^(\d+)-(\d*)$/.exec(spec);
@@ -153,16 +151,14 @@ export function parseAndClampRange(
   if (totalSize !== undefined) {
     if (start >= totalSize) return { kind: "invalid" };
     const maxAllowedEnd = totalSize - 1;
-    const chunkCapEnd = start + maxChunkBytes - 1;
-    const end = requestedEnd !== undefined
-      ? Math.min(requestedEnd, maxAllowedEnd, chunkCapEnd)
-      : Math.min(maxAllowedEnd, chunkCapEnd);
+    const end = requestedEnd !== undefined ? Math.min(requestedEnd, maxAllowedEnd) : maxAllowedEnd;
     return { kind: "range", start, end, headerValue: `bytes=${start}-${end}` };
   }
 
-  const chunkCapEnd = start + maxChunkBytes - 1;
-  const end = requestedEnd !== undefined ? Math.min(requestedEnd, chunkCapEnd) : chunkCapEnd;
-  return { kind: "range", start, end, headerValue: `bytes=${start}-${end}` };
+  // Forward the caller's actual range unchanged. If a relay caps this range,
+  // browsers may receive a partial response that does not satisfy their seek request.
+  const end = requestedEnd;
+  return { kind: "range", start, ...(end !== undefined ? { end } : {}), headerValue: `bytes=${start}-${end ?? ""}` };
 }
 
 const targetCache = new Map<string, ResolvedStreamTarget>();
