@@ -18,6 +18,10 @@ export function clampClipTime(currentTime: number, start: number, end: number | 
   return Math.max(start, Math.min(currentTime, upper));
 }
 
+export function replayStartPosition(start: number, duration: number, end: number | null): number {
+  return clampPlaybackStart(start, duration, end);
+}
+
 export function nextEntryIndex(currentIndex: number, entryCount: number): number | null {
   return currentIndex + 1 < entryCount ? currentIndex + 1 : null;
 }

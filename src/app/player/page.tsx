@@ -8,7 +8,7 @@ import { PageHeading } from "@/components/app-shell";
 import { loadPlaybackResume, savePlaybackResume } from "@/lib/playback-resume";
 import { usePCloudConnection } from "@/lib/use-pcloud-connection";
 import { assessVideoPlayback, describeVideoPlaybackError, isIOSDevice } from "@/lib/video-compatibility";
-import { clampClipTime, clampPlaybackStart, nextEntryIndex, shouldAdvanceEntry } from "@/lib/playback-logic";
+import { clampClipTime, clampPlaybackStart, nextEntryIndex, replayStartPosition, shouldAdvanceEntry } from "@/lib/playback-logic";
 
 type Entry = { id: string; fileId: string; name: string; contentType?: string; startSeconds: number; endSeconds: number | null };
 type Playlist = { id: string; name: string; entries: Entry[] };
@@ -59,6 +59,7 @@ export default function PlayerPage() {
   const lastSavedAtRef = useRef(0);
   const lastPlayedTimeRef = useRef(-1);
   const advancedEntryRef = useRef("");
+  const endedEntryRef = useRef("");
   const scrubRef = useRef<number | null>(null);
   const pointerScrubbingRef = useRef(false);
   const keyboardSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -337,6 +338,14 @@ export default function PlayerPage() {
     if (!video || !active) return;
     if (video.paused) {
       try {
+        if (endedEntryRef.current === active.id) {
+          const restartAt = replayStartPosition(active.startSeconds, duration, active.endSeconds);
+          advancedEntryRef.current = "";
+          endedEntryRef.current = "";
+          video.currentTime = restartAt;
+          setPosition(restartAt);
+          persistPosition(restartAt, true);
+        }
         await video.play();
         setError("");
       } catch {
@@ -452,6 +461,7 @@ export default function PlayerPage() {
     if (!video || !active || active.endSeconds === null || video.currentTime < active.endSeconds) return;
 
     const boundary = Math.min(active.endSeconds, duration || active.endSeconds);
+    endedEntryRef.current = active.id;
     const shouldAdvance = shouldAdvanceEntry(active.id, video.currentTime, active.endSeconds, advancedEntryRef.current);
     if (shouldAdvance) advancedEntryRef.current = active.id;
     video.pause();
@@ -539,7 +549,7 @@ export default function PlayerPage() {
         onTimeUpdate={onTimeUpdate}
         onPlay={()=>setPlaying(true)}
         onPause={()=>{setPlaying(false);setBuffering(false);if(videoRef.current)persistPosition(videoRef.current.currentTime,true)}}
-        onEnded={()=>{setBuffering(false);advance()}}
+        onEnded={()=>{setBuffering(false);if(active)endedEntryRef.current=active.id;advance()}}
         onError={()=>void handleVideoError()}
         style={{width:"100%",height:"100%",maxHeight:"min(70vh,780px)",minHeight:"min(42vw,420px)",objectFit:"contain",background:"#05080d",display:active?"block":"none"}}
       />

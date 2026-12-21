@@ -45,7 +45,7 @@ const {
   verifyStreamGrant,
 } = require("../src/lib/stream-grant.ts");
 
-const { parseTimestamp, clampPlaybackStart, clampClipTime, shouldAdvanceEntry, nextEntryIndex, getRangeResponseError } = require("../src/lib/playback-logic.ts");
+const { parseTimestamp, clampPlaybackStart, clampClipTime, replayStartPosition, shouldAdvanceEntry, nextEntryIndex, getRangeResponseError } = require("../src/lib/playback-logic.ts");
 
 test("parseAndClampRange preserves requested byte ranges for seeking", () => {
   const twoPointFiveGb = 2_500_000_000;
@@ -251,6 +251,12 @@ test("a 00:00–00:05 clip clamps every observed playhead position at five secon
   assert.equal(advances, 1);
   assert.equal(nextEntryIndex(0, 2), 1);
   assert.equal(nextEntryIndex(1, 2), null);
+});
+
+test("replay after clip completion restarts at that entry's configured start", () => {
+  assert.equal(replayStartPosition(0, 60, 5), 0);
+  assert.equal(replayStartPosition(17, 60, 39), 17);
+  assert.equal(replayStartPosition(300, 250, 390), 250);
 });
 
 test("range response validation rejects ignored or malformed pCloud ranges", () => {
